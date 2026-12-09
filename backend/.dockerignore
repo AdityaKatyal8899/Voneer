@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.voneer_dev_key
+voneer.db
+staging/
+tests/

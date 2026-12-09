@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VONEER — HLS Stream Tester</title>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  <style>
+    :root {
+      --bg: #f7f4eb;
+      --surface: #fffdf8;
+      --elevated: #efede6;
+      --border: #d9d8d2;
+      --text: #272b3c;
+      --muted: #606578;
+      --accent: #4556b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      background-image: radial-gradient(#d9d8d2 1px, transparent 1px);
+      background-size: 24px 24px;
+      color: var(--text);
+      font-family: system-ui, -apple-system, sans-serif;
+      padding: 32px 16px;
+    }
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: 10px;
+      padding: 24px;
+      box-shadow: 4px 4px 0 var(--border);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      padding: 4px 8px;
+      border-radius: 4px;
+    }
+    h1 {
+      margin: 10px 0 6px;
+      font-size: 24px;
+      letter-spacing: -0.03em;
+    }
+    p {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    input[type="url"] {
+      flex: 1;
+      padding: 11px 12px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      outline: none;
+    }
+    input[type="url"]:focus { border-color: var(--accent); }
+    button {
+      padding: 11px 18px;
+      border: 1px solid var(--accent);
+      border-radius: 7px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      box-shadow: 2px 2px 0 var(--border);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 14px;
+      font-size: 12px;
+    }
+    select {
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--elevated);
+      color: var(--text);
+      font-size: 12px;
+    }
+    video {
+      width: 100%;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0d0e11;
+      aspect-ratio: 16 / 9;
+    }
+    .status {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--elevated);
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      color: var(--text);
+    }
+    .status.err {
+      border-color: #c53030;
+      background: #fff5f5;
+      color: #9b2c2c;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <span class="badge">VONEER · HLS TEST PLAYER</span>
+      <h1>Test your S3 / R2 stream</h1>
+      <p>Paste your <code>master.m3u8</code> URL below to verify CORS, ABR quality switching, audio tracks, and AES-128 playback.</p>
+
+      <form class="row" id="form">
+        <input id="url" type="url" required placeholder="https://your-bucket.s3.amazonaws.com/prefix/master.m3u8" />
+        <button type="submit">Load Stream</button>
+      </form>
+
+      <div class="controls">
+        <label>Quality:
+          <select id="quality" disabled><option value="-1">Auto</option></select>
+        </label>
+        <label>Audio:
+          <select id="audio" disabled><option value="-1">Default</option></select>
+        </label>
+      </div>
+
+      <video id="video" controls playsinline></video>
+      <div id="status" class="status">Idle — paste an .m3u8 URL and click Load Stream.</div>
+    </div>
+  </div>
+
+  <script>
+    const video = document.getElementById('video');
+    const form = document.getElementById('form');
+    const urlInput = document.getElementById('url');
+    const statusEl = document.getElementById('status');
+    const qualitySel = document.getElementById('quality');
+    const audioSel = document.getElementById('audio');
+    let hls = null;
+
+    function setStatus(msg, isErr = false) {
+      statusEl.textContent = msg;
+      statusEl.className = isErr ? 'status err' : 'status';
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const src = urlInput.value.trim();
+      if (!src) return;
+
+      if (hls) { hls.destroy(); hls = null; }
+      qualitySel.innerHTML = '<option value="-1">Auto</option>';
+      audioSel.innerHTML = '<option value="-1">Default</option>';
+      qualitySel.disabled = true;
+      audioSel.disabled = true;
+
+      if (Hls.isSupported()) {
+        setStatus('Loading manifest...');
+        hls = new Hls();
+        hls.loadSource(src);
+        hls.attachMedia(video);
+
+        hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+          setStatus(`Ready — ${data.levels.length} video level(s), ${hls.audioTracks.length} audio track(s).`);
+          if (data.levels.length > 1) {
+            qualitySel.disabled = false;
+            data.levels.forEach((lvl, idx) => {
+              const opt = document.createElement('option');
+              opt.value = idx;
+              opt.textContent = `${lvl.height || '?'}p (${Math.round(lvl.bitrate / 1000)} kbps)`;
+              qualitySel.appendChild(opt);
+            });
+          }
+          if (hls.audioTracks.length > 0) {
+            audioSel.disabled = false;
+            audioSel.innerHTML = '';
+            hls.audioTracks.forEach((t, idx) => {
+              const opt = document.createElement('option');
+              opt.value = idx;
+              opt.textContent = t.name || t.lang || `Track ${idx + 1}`;
+              audioSel.appendChild(opt);
+            });
+          }
+          video.play().catch(() => {});
+        });
+
+        hls.on(Hls.Events.ERROR, (_, data) => {
+          if (data.fatal) {
+            setStatus(`Fatal HLS error (${data.type}: ${data.details}). Check S3 CORS & public read policy.`, true);
+          }
+        });
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = src;
+        setStatus('Using native browser HLS playback.');
+        video.play().catch(() => {});
+      } else {
+        setStatus('HLS is not supported in this browser.', true);
+      }
+    });
+
+    qualitySel.addEventListener('change', () => {
+      if (hls) hls.currentLevel = Number(qualitySel.value);
+    });
+    audioSel.addEventListener('change', () => {
+      if (hls) hls.audioTrack = Number(audioSel.value);
+    });
+  </script>
+</body>
+</html>

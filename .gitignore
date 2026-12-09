@@ -1,0 +1,39 @@
+# Secrets & environment files
+.env
+.env.*
+!.env.example
+env.txt
+backend/.voneer_dev_key
+
+# Databases & local staging
+*.db
+*.sqlite
+*.sqlite3
+backend/staging/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dist/
+
+# Media test files & local artifacts
+*.mp4
+*.mov
+*.ts
+*.m3u8
+*.zip
+*.log
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,33 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: voneer-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      VONEER_DB_PATH: /data/voneer.db
+      VONEER_STAGING_DIR: /data/staging
+    volumes:
+      - voneer_data:/data
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: voneer-worker
+    restart: unless-stopped
+    command: ["python", "worker_agent.py"]
+    env_file:
+      - .env
+    environment:
+      VONEER_API_URL: http://api:8000
+    depends_on:
+      - api
+
+volumes:
+  voneer_data:

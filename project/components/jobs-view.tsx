@@ -1,0 +1,181 @@
+'use client'
+
+import Link from 'next/link'
+import { useEffect, useState } from 'react'
+import { ArrowDownToLine, ArrowRight, Check, Copy, FileVideo, Play, RefreshCw, ShieldCheck } from 'lucide-react'
+import { AppTopbar, AppUser } from '@/components/app-topbar'
+import { API_BASE, ensureVoneerApiKey } from '@/lib/voneer-api'
+
+type JobRow = {
+  id: string
+  status: string
+  progress: number
+  input_filename: string
+  duration_sec: number
+  destination_type: string
+  credits_charged: number
+  is_free_test: number
+  output_url: string | null
+  output_bytes: number
+  error: string | null
+  created_at: number
+}
+
+export function JobsView({ user }: { user: AppUser }) {
+  const [apiKey, setApiKey] = useState('')
+  const [credits, setCredits] = useState<number | null>(null)
+  const [totalGranted, setTotalGranted] = useState(50)
+  const [jobs, setJobs] = useState<JobRow[]>([])
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+
+  const loadJobs = async (key: string) => {
+    setLoading(true)
+    try {
+      const [meRes, jobsRes] = await Promise.all([
+        fetch(`${API_BASE}/api/me`, { headers: { 'X-API-Key': key } }),
+        fetch(`${API_BASE}/api/jobs`, { headers: { 'X-API-Key': key } }),
+      ])
+      if (meRes.ok) {
+        const me = await meRes.json()
+        setCredits(me.credits)
+        setTotalGranted(me.total_credits_granted || Math.max(50, me.credits || 50))
+      }
+      if (jobsRes.ok) {
+        const data = await jobsRes.json()
+        setJobs(data.jobs || [])
+      }
+    } catch {
+      // Backend offline
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const init = async () => {
+      const key = await ensureVoneerApiKey(user.email)
+      if (key) {
+        setApiKey(key)
+        await loadJobs(key)
+      }
+    }
+    init()
+  }, [user.email])
+
+  const downloadZip = async (urlPath: string, jobId: string) => {
+    if (!apiKey) return
+    const fullUrl = urlPath.startsWith('/') ? `${API_BASE}${urlPath}` : urlPath
+    const res = await fetch(fullUrl, { headers: { 'X-API-Key': apiKey } })
+    if (!res.ok) return
+    const blob = await res.blob()
+    const blobUrl = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = blobUrl
+    a.download = `${jobId}_hls.zip`
+    a.click()
+    URL.revokeObjectURL(blobUrl)
+  }
+
+  return (
+    <div className="app-shell">
+      <AppTopbar active="jobs" user={user} credits={credits} totalGranted={totalGranted} />
+
+      <main className="main-content">
+        <div className="section-heading dashboard-heading">
+          <div>
+            <span className="section-index">PROCESSING LOGS</span>
+            <h2>Job History<span className="accent-text">.</span></h2>
+            <p>Recent transcodes, output links, and credit deductions. Source files are never retained.</p>
+          </div>
+          <div className="jobs-actions">
+            <button type="button" className="topup" onClick={() => apiKey && loadJobs(apiKey)} disabled={loading || !apiKey}>
+              <RefreshCw size={14} /> <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
+            <Link href="/dashboard" className="hero-primary">
+              New Job <ArrowRight size={15} />
+            </Link>
+          </div>
+        </div>
+
+        <section className="receipts-card panel" aria-label="Recent jobs">
+          {jobs.length === 0 ? (
+            <div className="output-empty">
+              <FileVideo size={22} />
+              <div>
+                <strong>No jobs yet</strong>
+                <p>Head to the <Link href="/dashboard" className="text-link">Workbench</Link> to transcode your first video.</p>
+              </div>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="receipts-table">
+                <thead>
+                  <tr>
+                    <th>Video</th>
+                    <th>Status</th>
+                    <th>Destination</th>
+                    <th>Credits</th>
+                    <th>Output</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {jobs.map((j) => (
+                    <tr key={j.id}>
+                      <td>
+                        <strong>{j.input_filename}</strong>
+                        <div className="font-mono job-sub">{j.id} · {Math.round(j.duration_sec)}s</div>
+                      </td>
+                      <td>
+                        <span className={`status-pill ${j.status === 'failed' ? 'status-pill-err' : ''}`}>
+                          {j.status.toUpperCase()} ({j.progress}%)
+                        </span>
+                      </td>
+                      <td className="font-mono">{j.destination_type.toUpperCase()}</td>
+                      <td className="font-mono">{j.is_free_test ? 'FREE TEST' : `${j.credits_charged} cr`}</td>
+                      <td>
+                        {j.output_url && j.destination_type === 'zip' ? (
+                          <button type="button" className="topup" onClick={() => downloadZip(j.output_url!, j.id)}>
+                            <ArrowDownToLine size={13} /> <span>Download ZIP</span>
+                          </button>
+                        ) : j.output_url ? (
+                          <div className="jobs-actions">
+                            <button
+                              type="button"
+                              className="topup"
+                              onClick={async () => {
+                                await navigator.clipboard.writeText(j.output_url!)
+                                setCopiedId(j.id)
+                                setTimeout(() => setCopiedId(null), 1800)
+                              }}
+                            >
+                              {copiedId === j.id ? <><Check size={13} /> <span>Copied</span></> : <><Copy size={13} /> <span>Copy .m3u8</span></>}
+                            </button>
+                            <Link href={`/player?url=${encodeURIComponent(j.output_url)}`} className="topup">
+                              <Play size={13} /> <span>Test</span>
+                            </Link>
+                          </div>
+                        ) : (
+                          <span className="job-sub">{j.error ? j.error.slice(0, 48) : '—'}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </main>
+
+      <footer>
+        <div className="footer-inner">
+          <Link href="/" className="footer-brand">VONEER<span>.</span></Link>
+          <span>Good video. No strings attached.</span>
+          <Link href="/terms" className="footer-terms">Terms &amp; Conditions</Link>
+          <span className="footer-right"><ShieldCheck size={14} /> Built for zero retention</span>
+        </div>
+      </footer>
+    </div>
+  )
+}
