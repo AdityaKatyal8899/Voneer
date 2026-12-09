@@ -27,7 +27,7 @@ dist/
 # Media test files & local artifacts
 *.mp4
 *.mov
-*.ts
+seg_*.ts
 *.m3u8
 *.zip
 *.log
