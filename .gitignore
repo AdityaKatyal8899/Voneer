@@ -37,3 +37,12 @@ dist/
 Thumbs.db
 .vscode/
 .idea/
+
+# Legacy CoWatch reference, local tools & brand assets
+streaming/
+hls_worker.py
+celery_app.py
+.fastapicloud/
+test_player.html
+voneer-icon-512.png
+VONEER_Business_Blueprint_Hinglish.pdf
