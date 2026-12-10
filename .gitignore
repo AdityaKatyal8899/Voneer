@@ -46,3 +46,5 @@ celery_app.py
 test_player.html
 voneer-icon-512.png
 VONEER_Business_Blueprint_Hinglish.pdf
+
+backend/nginx/conf.d
