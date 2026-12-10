@@ -5,6 +5,9 @@ services:
       dockerfile: Dockerfile
     container_name: voneer-api
     restart: unless-stopped
+    # API is only published on loopback; public traffic must pass through Nginx.
+    # Trust forwarded client addresses from that private Docker path for per-client limits.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
     # Keep the API private to Docker and local host access. Nginx is the public entrypoint.
     ports:
       - "127.0.0.1:8000:8000"

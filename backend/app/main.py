@@ -143,7 +143,7 @@ def check_rate_limit(bucket: str, subject: str, limit: int, window_sec: float = 
 
 
 def _client_ip(request: Request) -> str:
-    """Use the direct peer address; forwarded headers are untrusted by default."""
+    """Use the address Uvicorn resolved from its configured trusted proxy hop."""
     return request.client.host if request.client else "unknown"
 
 
