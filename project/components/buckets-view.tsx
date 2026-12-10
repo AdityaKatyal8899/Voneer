@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { ArrowRight, Cloud, LockKeyhole, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { AppTopbar, AppUser } from '@/components/app-topbar'
-import { API_BASE, ensureVoneerApiKey } from '@/lib/voneer-api'
+import { API_BASE, getVoneerAccessToken, voneerAuthHeaders } from '@/lib/voneer-api'
 
 type SavedBucket = {
   id: string
@@ -21,6 +21,7 @@ export function BucketsView({ user }: { user: AppUser }) {
   const [credits, setCredits] = useState<number | null>(null)
   const [totalGranted, setTotalGranted] = useState(50)
   const [buckets, setBuckets] = useState<SavedBucket[]>([])
+  const [accountError, setAccountError] = useState<string | null>(null)
 
   const [provider, setProvider] = useState<'r2' | 's3'>('r2')
   const [bucket, setBucket] = useState('')
@@ -34,27 +35,33 @@ export function BucketsView({ user }: { user: AppUser }) {
 
   const loadVault = async (key: string) => {
     try {
-      const res = await fetch(`${API_BASE}/api/me`, { headers: { 'X-API-Key': key } })
-      if (!res.ok) return
+      const res = await fetch(`${API_BASE}/api/me`, { headers: voneerAuthHeaders(key) })
+      if (!res.ok) throw new Error(`Account API returned ${res.status}`)
       const data = await res.json()
       setCredits(data.credits)
       setTotalGranted(data.total_credits_granted || Math.max(50, data.credits || 50))
       setBuckets(data.destinations || [])
     } catch {
-      // Backend offline
+      setAccountError('Could not load your account or saved buckets. Refresh the page or sign in again; your saved data has not been deleted.')
     }
   }
 
   useEffect(() => {
     const init = async () => {
-      const key = await ensureVoneerApiKey(user.email)
+      setApiKey('')
+      setCredits(null)
+      setBuckets([])
+      setAccountError(null)
+      const key = await getVoneerAccessToken()
       if (key) {
         setApiKey(key)
         await loadVault(key)
+      } else {
+        setAccountError('Could not authenticate with VONEER. Refresh the page or sign in again; your saved data has not been deleted.')
       }
     }
     init()
-  }, [user.email])
+  }, [user.id, user.email])
 
   const addBucket = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -64,7 +71,7 @@ export function BucketsView({ user }: { user: AppUser }) {
     try {
       const res = await fetch(`${API_BASE}/api/destinations`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
+        headers: voneerAuthHeaders(apiKey, { 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           provider,
           endpoint_url: provider === 'r2' ? endpointUrl.trim() || null : null,
@@ -94,7 +101,7 @@ export function BucketsView({ user }: { user: AppUser }) {
     if (!apiKey) return
     await fetch(`${API_BASE}/api/destinations/${id}`, {
       method: 'DELETE',
-      headers: { 'X-API-Key': apiKey },
+      headers: voneerAuthHeaders(apiKey),
     })
     await loadVault(apiKey)
   }
@@ -115,6 +122,7 @@ export function BucketsView({ user }: { user: AppUser }) {
           </Link>
         </div>
 
+        {accountError && <p className="account-load-error" role="alert">{accountError}</p>}
         <section className="profile-grid" aria-label="Bucket vault">
           <article className="profile-card panel">
             <div className="vault-card-head">

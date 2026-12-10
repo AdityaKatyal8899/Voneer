@@ -4,6 +4,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from pymongo import ASCENDING, DESCENDING, MongoClient, ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from app.config import MONGODB_DB_NAME, MONGODB_URI
 from app.credits import SIGNUP_BONUS_CREDITS
@@ -26,6 +27,7 @@ def init_db():
     db = get_mongo_db()
     db.users.create_index([("email", ASCENDING)], unique=True)
     db.users.create_index([("api_key_hash", ASCENDING)])
+    db.users.create_index([("oauth_identities", ASCENDING)], unique=True, partialFilterExpression={"oauth_identities": {"$type": "string"}})
     db.destinations.create_index([("user_id", ASCENDING)])
     db.jobs.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
     db.jobs.create_index([("status", ASCENDING), ("created_at", ASCENDING)])
@@ -33,32 +35,40 @@ def init_db():
     db.feedback.create_index([("created_at", DESCENDING)])
 
 
-def create_or_get_user(email: str) -> Dict[str, Any]:
-    now = time.time()
+def get_or_link_oauth_user(email: str, identity: str) -> Dict[str, Any]:
+    """Resolve an OAuth-authenticated user and safely link legacy email records."""
     clean_email = email.strip().lower()
     db = get_mongo_db()
-    existing = db.users.find_one({"email": clean_email})
+    existing = db.users.find_one({"oauth_identities": identity}, {"_id": 0})
     if existing:
-        return {
-            "id": existing["id"],
-            "email": existing["email"],
-            "credits": existing["credits"],
-            "credits_held": existing.get("credits_held", 0),
-            "free_test_used": bool(existing.get("free_test_used", False)),
-            "api_key": None,
-        }
+        return existing
 
+    existing = db.users.find_one({"email": clean_email}, {"_id": 0})
+    if existing:
+        db.users.update_one({"id": existing["id"]}, {"$addToSet": {"oauth_identities": identity}})
+        return db.users.find_one({"id": existing["id"]}, {"_id": 0}) or existing
+
+    now = time.time()
     user_id = f"usr_{secrets.token_hex(8)}"
-    raw_api_key = f"vn_live_{secrets.token_urlsafe(24)}"
-    db.users.insert_one({
+    user = {
         "id": user_id,
         "email": clean_email,
-        "api_key_hash": hash_api_key(raw_api_key),
+        "oauth_identities": [identity],
         "credits": SIGNUP_BONUS_CREDITS,
         "credits_held": 0,
         "free_test_used": False,
         "created_at": now,
-    })
+    }
+    try:
+        db.users.insert_one(user)
+    except DuplicateKeyError:
+        # Concurrent first sign-in for the same email/identity: resolve the winner.
+        existing = db.users.find_one({"$or": [{"oauth_identities": identity}, {"email": clean_email}]}, {"_id": 0})
+        if not existing:
+            raise
+        db.users.update_one({"id": existing["id"]}, {"$addToSet": {"oauth_identities": identity}})
+        return db.users.find_one({"id": existing["id"]}, {"_id": 0}) or existing
+
     db.transactions.insert_one({
         "id": f"txn_{secrets.token_hex(6)}",
         "user_id": user_id,
@@ -68,14 +78,7 @@ def create_or_get_user(email: str) -> Dict[str, Any]:
         "status": "credited",
         "created_at": now,
     })
-    return {
-        "id": user_id,
-        "email": clean_email,
-        "credits": SIGNUP_BONUS_CREDITS,
-        "credits_held": 0,
-        "free_test_used": False,
-        "api_key": raw_api_key,
-    }
+    return user
 
 
 def get_user_by_api_key(raw_key: str) -> Optional[Dict[str, Any]]:

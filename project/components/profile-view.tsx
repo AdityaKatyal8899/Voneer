@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRight, Check, CreditCard, LogOut, Printer, ShieldCheck } from 'lucide-react'
 import { AppTopbar, AppUser } from '@/components/app-topbar'
 import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
-import { API_BASE, ensureVoneerApiKey, getCreditRingColor } from '@/lib/voneer-api'
+import { API_BASE, getVoneerAccessToken, getCreditRingColor, voneerAuthHeaders } from '@/lib/voneer-api'
 
 type Transaction = {
   id: string
@@ -32,14 +32,21 @@ export function ProfileView({
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [imgError, setImgError] = useState(false)
   const [paymentNoticeOpen, setPaymentNoticeOpen] = useState(false)
+  const [accountError, setAccountError] = useState<string | null>(null)
 
   useEffect(() => {
     const load = async () => {
-      const key = await ensureVoneerApiKey(user.email)
-      if (!key) return
+      setCredits(null)
+      setTransactions([])
+      setAccountError(null)
+      const key = await getVoneerAccessToken()
+      if (!key) {
+        setAccountError('Could not authenticate with VONEER. Refresh the page or sign in again; your data has not been deleted.')
+        return
+      }
       try {
-        const res = await fetch(`${API_BASE}/api/me`, { headers: { 'X-API-Key': key } })
-        if (!res.ok) return
+        const res = await fetch(`${API_BASE}/api/me`, { headers: voneerAuthHeaders(key) })
+        if (!res.ok) throw new Error(`Account API returned ${res.status}`)
         const data = await res.json()
         setCredits(data.credits)
         setCreditsHeld(data.credits_held || 0)
@@ -49,11 +56,11 @@ export function ProfileView({
         setBucketCount((data.destinations || []).length)
         setTransactions(data.transactions || [])
       } catch {
-        // Backend offline
+        setAccountError('Could not load your account details. Refresh the page or sign in again; your data has not been deleted.')
       }
     }
     load()
-  }, [user.email])
+  }, [user.id, user.email])
 
   const remaining = credits ?? 50
   const pct = Math.max(0, Math.min(100, Math.round((remaining / Math.max(1, totalGranted)) * 100)))
@@ -82,6 +89,7 @@ export function ProfileView({
           </form>
         </div>
 
+        {accountError && <p className="account-load-error" role="alert">{accountError}</p>}
         <section className="profile-grid" aria-label="Account overview">
           <article className="profile-card panel">
             <div className="profile-identity">

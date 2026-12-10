@@ -16,4 +16,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   pages: {
     signIn: '/sign-in',
   },
+  callbacks: {
+    jwt({ token, account }) {
+      if (account) {
+        token.voneerProvider = account.provider
+        token.voneerProviderAccountId = account.providerAccountId
+      }
+      return token
+    },
+    session({ session, token }) {
+      if (session.user) {
+        session.user.id = token.sub || ''
+        session.user.voneerProvider = String(token.voneerProvider || '')
+        session.user.voneerProviderAccountId = String(token.voneerProviderAccountId || '')
+      }
+      return session
+    },
+  },
 })

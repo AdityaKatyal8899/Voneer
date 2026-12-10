@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Play, ShieldCheck } from 'lucide-react'
 import { AppTopbar, AppUser } from '@/components/app-topbar'
-import { API_BASE, ensureVoneerApiKey } from '@/lib/voneer-api'
+import { API_BASE, getVoneerAccessToken, voneerAuthHeaders } from '@/lib/voneer-api'
 
 type LevelOption = { index: number; label: string }
 type AudioOption = { index: number; label: string }
@@ -32,10 +32,10 @@ export function HlsPlayerView({
 
   useEffect(() => {
     const loadBalance = async () => {
-      const key = await ensureVoneerApiKey(user.email)
+      const key = await getVoneerAccessToken()
       if (!key) return
       try {
-        const res = await fetch(`${API_BASE}/api/me`, { headers: { 'X-API-Key': key } })
+        const res = await fetch(`${API_BASE}/api/me`, { headers: voneerAuthHeaders(key) })
         if (!res.ok) return
         const data = await res.json()
         setCredits(data.credits)
@@ -45,7 +45,7 @@ export function HlsPlayerView({
       }
     }
     loadBalance()
-  }, [user.email])
+  }, [user.id, user.email])
 
   const loadStream = (urlToLoad: string) => {
     const clean = urlToLoad.trim()

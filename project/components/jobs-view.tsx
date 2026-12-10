@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { ArrowDownToLine, ArrowRight, Check, Copy, FileVideo, Play, RefreshCw, ShieldCheck } from 'lucide-react'
 import { AppTopbar, AppUser } from '@/components/app-topbar'
-import { API_BASE, ensureVoneerApiKey } from '@/lib/voneer-api'
+import { API_BASE, getVoneerAccessToken, voneerAuthHeaders } from '@/lib/voneer-api'
 
 type JobRow = {
   id: string
@@ -28,25 +28,26 @@ export function JobsView({ user }: { user: AppUser }) {
   const [jobs, setJobs] = useState<JobRow[]>([])
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [accountError, setAccountError] = useState<string | null>(null)
 
   const loadJobs = async (key: string) => {
     setLoading(true)
     try {
       const [meRes, jobsRes] = await Promise.all([
-        fetch(`${API_BASE}/api/me`, { headers: { 'X-API-Key': key } }),
-        fetch(`${API_BASE}/api/jobs`, { headers: { 'X-API-Key': key } }),
+        fetch(`${API_BASE}/api/me`, { headers: voneerAuthHeaders(key) }),
+        fetch(`${API_BASE}/api/jobs`, { headers: voneerAuthHeaders(key) }),
       ])
       if (meRes.ok) {
         const me = await meRes.json()
         setCredits(me.credits)
         setTotalGranted(me.total_credits_granted || Math.max(50, me.credits || 50))
-      }
+      } else setAccountError(`Could not load account details (HTTP ${meRes.status}).`)
       if (jobsRes.ok) {
         const data = await jobsRes.json()
         setJobs(data.jobs || [])
-      }
+      } else setAccountError(`Could not load job history (HTTP ${jobsRes.status}).`)
     } catch {
-      // Backend offline
+      setAccountError('Could not connect to VONEER. Refresh the page or sign in again; your data has not been deleted.')
     } finally {
       setLoading(false)
     }
@@ -54,19 +55,25 @@ export function JobsView({ user }: { user: AppUser }) {
 
   useEffect(() => {
     const init = async () => {
-      const key = await ensureVoneerApiKey(user.email)
+      setApiKey('')
+      setCredits(null)
+      setJobs([])
+      setAccountError(null)
+      const key = await getVoneerAccessToken()
       if (key) {
         setApiKey(key)
         await loadJobs(key)
+      } else {
+        setAccountError('Could not authenticate with VONEER. Refresh the page or sign in again; your data has not been deleted.')
       }
     }
     init()
-  }, [user.email])
+  }, [user.id, user.email])
 
   const downloadZip = async (urlPath: string, jobId: string) => {
     if (!apiKey) return
     const fullUrl = urlPath.startsWith('/') ? `${API_BASE}${urlPath}` : urlPath
-    const res = await fetch(fullUrl, { headers: { 'X-API-Key': apiKey } })
+    const res = await fetch(fullUrl, { headers: voneerAuthHeaders(apiKey) })
     if (!res.ok) return
     const blob = await res.blob()
     const blobUrl = URL.createObjectURL(blob)
@@ -98,6 +105,7 @@ export function JobsView({ user }: { user: AppUser }) {
           </div>
         </div>
 
+        {accountError && <p className="account-load-error" role="alert">{accountError}</p>}
         <section className="receipts-card panel" aria-label="Recent jobs">
           {jobs.length === 0 ? (
             <div className="output-empty">

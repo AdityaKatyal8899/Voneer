@@ -8,6 +8,7 @@ import { getCreditRingColor } from '@/lib/voneer-api'
 import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
 
 export type AppUser = {
+  id?: string
   name?: string | null
   email?: string | null
   image?: string | null

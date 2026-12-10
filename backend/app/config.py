@@ -18,6 +18,7 @@ VONEER_TEMP_ZIP_TTL_HOURS = float(os.getenv("VONEER_TEMP_ZIP_TTL_HOURS", "24"))
 VONEER_MAX_UPLOAD_MB = int(os.getenv("VONEER_MAX_UPLOAD_MB", "500"))
 VONEER_FREE_TEST_MAX_UPLOAD_MB = int(os.getenv("VONEER_FREE_TEST_MAX_UPLOAD_MB", "100"))
 VONEER_WORKER_SECRET = os.getenv("VONEER_WORKER_SECRET", "dev-worker-secret-change-me")
+VONEER_AUTH_SECRET = os.getenv("VONEER_AUTH_SECRET", "")
 MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
 MONGODB_DB_NAME = os.getenv("MONGODB_DB_NAME", "voneer")
 VONEER_CORS_ORIGINS = [

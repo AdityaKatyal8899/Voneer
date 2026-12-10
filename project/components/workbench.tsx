@@ -23,7 +23,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { AppTopbar, AppUser } from '@/components/app-topbar'
-import { API_BASE, ensureVoneerApiKey } from '@/lib/voneer-api'
+import { API_BASE, getVoneerAccessToken, voneerAuthHeaders } from '@/lib/voneer-api'
 
 type Destination = 'r2' | 's3' | 'zip'
 
@@ -77,6 +77,7 @@ export function Workbench({ user }: { user: AppUser }) {
   const [savedDests, setSavedDests] = useState<SavedDestination[]>([])
   const [selectedDestId, setSelectedDestId] = useState<string>('')
   const [termsAccepted, setTermsAccepted] = useState(false)
+  const [accountError, setAccountError] = useState<string | null>(null)
 
   // Job state
   const [jobState, setJobState] = useState<'idle' | 'submitting' | 'queued' | 'processing' | 'completed' | 'failed'>('idle')
@@ -97,8 +98,11 @@ export function Workbench({ user }: { user: AppUser }) {
 
   const refreshMe = async (key: string) => {
     try {
-      const res = await fetch(`${API_BASE}/api/me`, { headers: { 'X-API-Key': key } })
-      if (!res.ok) return false
+      const res = await fetch(`${API_BASE}/api/me`, { headers: voneerAuthHeaders(key) })
+      if (!res.ok) {
+        setAccountError(`Could not load your wallet and saved buckets (HTTP ${res.status}).`)
+        return false
+      }
       const data = await res.json()
       setLiveCredits(data.credits)
       setTotalGranted(data.total_credits_granted || Math.max(50, data.credits || 50))
@@ -110,19 +114,26 @@ export function Workbench({ user }: { user: AppUser }) {
       }
       return true
     } catch {
+      setAccountError('Could not connect to VONEER. Refresh the page or sign in again; your data has not been deleted.')
       return false
     }
   }
 
   useEffect(() => {
     const initSession = async () => {
+      setApiKey('')
+      setLiveCredits(null)
+      setSavedDests([])
+      setAccountError(null)
       const termsStored = typeof window !== 'undefined' && window.localStorage.getItem('voneer_terms_accepted') === 'true'
       if (termsStored) setTermsAccepted(true)
 
-      const key = await ensureVoneerApiKey(user?.email)
+      const key = await getVoneerAccessToken()
       if (key) {
         setApiKey(key)
         await refreshMe(key)
+      } else {
+        setAccountError('Could not authenticate with VONEER. Refresh the page or sign in again; your data has not been deleted.')
       }
     }
     initSession()
@@ -130,13 +141,13 @@ export function Workbench({ user }: { user: AppUser }) {
       if (pollRef.current) clearInterval(pollRef.current)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [user.id, user.email])
 
   const removeDestination = async (destId: string) => {
     if (!apiKey) return
     await fetch(`${API_BASE}/api/destinations/${destId}`, {
       method: 'DELETE',
-      headers: { 'X-API-Key': apiKey },
+      headers: voneerAuthHeaders(apiKey),
     })
     if (selectedDestId === destId) setSelectedDestId('')
     await refreshMe(apiKey)
@@ -170,7 +181,7 @@ export function Workbench({ user }: { user: AppUser }) {
 
       const res = await fetch(`${API_BASE}/api/jobs`, {
         method: 'POST',
-        headers: { 'X-API-Key': apiKey },
+        headers: voneerAuthHeaders(apiKey),
         body: form,
       })
       const data = await res.json()
@@ -182,7 +193,7 @@ export function Workbench({ user }: { user: AppUser }) {
 
       pollRef.current = setInterval(async () => {
         try {
-          const p = await fetch(`${API_BASE}/api/jobs/${data.job_id}`, { headers: { 'X-API-Key': apiKey } })
+          const p = await fetch(`${API_BASE}/api/jobs/${data.job_id}`, { headers: voneerAuthHeaders(apiKey) })
           if (!p.ok) return
           const job = await p.json()
           setProgress(job.progress || 10)
@@ -212,7 +223,7 @@ export function Workbench({ user }: { user: AppUser }) {
 
   const downloadZip = async () => {
     if (!liveOutputUrl || !apiKey) return
-    const res = await fetch(liveOutputUrl, { headers: { 'X-API-Key': apiKey } })
+    const res = await fetch(liveOutputUrl, { headers: voneerAuthHeaders(apiKey) })
     if (!res.ok) return
     const blob = await res.blob()
     const blobUrl = URL.createObjectURL(blob)
@@ -266,6 +277,7 @@ export function Workbench({ user }: { user: AppUser }) {
   return <div className="app-shell">
     <AppTopbar active="dashboard" user={user} credits={liveCredits} totalGranted={totalGranted} />
     <main id="top" className="main-content">
+      {accountError && <p className="account-load-error" role="alert">{accountError}</p>}
       <div className="section-heading dashboard-heading"><div><span className="section-index">01 / TRANSCODE WORKBENCH</span><h2>Ready when you are<span className="accent-text">.</span></h2><p>Set up your video, pick your modules, and push straight to your storage.</p></div><span className="demo-badge"><span className="tiny-dot" /> {apiKey ? 'READY' : 'CONNECTING...'}</span></div>
 
       <section className="workbench panel" aria-label="Transcode workbench"><div className="work-column input-column"><div className="column-heading"><span className="step-number">01</span><div><h3>Input & destination</h3><p>First, tell us what goes where.</p></div></div>

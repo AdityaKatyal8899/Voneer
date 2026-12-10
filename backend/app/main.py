@@ -1,5 +1,8 @@
 import asyncio
+import base64
 from collections import deque
+import hashlib
+import hmac
 import json
 import secrets
 import shutil
@@ -14,6 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.config import (
+    VONEER_AUTH_SECRET,
     VONEER_CORS_ORIGINS,
     VONEER_FREE_TEST_MAX_UPLOAD_MB,
     VONEER_MAX_UPLOAD_MB,
@@ -26,7 +30,7 @@ from app.crypto import decrypt_secret, encrypt_secret, mask_key
 from app.db import (
     claim_next_job,
     complete_job_and_settle,
-    create_or_get_user,
+    get_or_link_oauth_user,
     delete_destination_doc,
     get_destination,
     get_job_doc,
@@ -93,11 +97,50 @@ def _startup() -> None:
     cleanup_expired_zips()
 
 
-def require_user(request: Request, x_api_key: Optional[str] = Header(default=None)):
-    user = get_user_by_api_key(x_api_key or "")
+def _verify_web_access_token(token: str) -> Optional[Dict[str, Any]]:
+    if not VONEER_AUTH_SECRET:
+        return None
+    try:
+        encoded_header, encoded_payload, encoded_signature = token.split(".")
+        unsigned = f"{encoded_header}.{encoded_payload}"
+        expected = hmac.new(VONEER_AUTH_SECRET.encode(), unsigned.encode(), hashlib.sha256).digest()
+        supplied = base64.urlsafe_b64decode(encoded_signature + "=" * (-len(encoded_signature) % 4))
+        if not hmac.compare_digest(expected, supplied):
+            return None
+        header = json.loads(base64.urlsafe_b64decode(encoded_header + "=" * (-len(encoded_header) % 4)))
+        claims = json.loads(base64.urlsafe_b64decode(encoded_payload + "=" * (-len(encoded_payload) % 4)))
+        now = int(time.time())
+        if header.get("alg") != "HS256":
+            return None
+        if claims.get("iss") != "voneer-web" or claims.get("aud") != "voneer-api":
+            return None
+        if not isinstance(claims.get("exp"), int) or claims["exp"] <= now:
+            return None
+        if not isinstance(claims.get("iat"), int) or claims["iat"] > now + 30 or claims["exp"] - claims["iat"] > 600:
+            return None
+        identity = claims.get("sub")
+        email = claims.get("email")
+        if not isinstance(identity, str) or not identity or not isinstance(email, str) or "@" not in email:
+            return None
+        return get_or_link_oauth_user(email, identity)
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def require_user(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None),
+):
+    user = None
+    if authorization and authorization.lower().startswith("bearer "):
+        user = _verify_web_access_token(authorization[7:].strip())
+    elif x_api_key:
+        # Temporary compatibility for existing trusted clients during migration.
+        user = get_user_by_api_key(x_api_key)
     if not user:
         check_rate_limit("api_auth_failure", request.client.host if request.client else "unknown", limit=30)
-        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key.")
+        raise HTTPException(status_code=401, detail="Your session is invalid or expired. Sign in again.")
     check_rate_limit("api_user", user["id"], limit=120)
     return user
 
@@ -147,10 +190,6 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-class BootstrapRequest(BaseModel):
-    email: str = Field(..., min_length=3)
-
-
 class FeedbackRequest(BaseModel):
     email: Optional[str] = None
     topic: str = "experience"
@@ -182,12 +221,6 @@ class CompletePayload(BaseModel):
 def health(request: Request) -> Dict[str, str]:
     check_rate_limit("health", _client_ip(request), limit=30)
     return {"status": "ok", "service": "voneer-api", "db": "mongodb"}
-
-
-@app.post("/api/users/bootstrap")
-def bootstrap_user(request: Request, req: BootstrapRequest) -> Dict[str, Any]:
-    check_rate_limit("bootstrap", _client_ip(request), limit=5, window_sec=900)
-    return create_or_get_user(req.email)
 
 
 @app.post("/api/feedback")
