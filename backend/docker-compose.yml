@@ -5,12 +5,14 @@ services:
       dockerfile: Dockerfile
     container_name: voneer-api
     restart: unless-stopped
+    # Keep the API private to Docker and local host access. Nginx is the public entrypoint.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    expose:
+      - "8000"
     env_file:
       - .env
     environment:
-      VONEER_DB_PATH: /data/voneer.db
       VONEER_STAGING_DIR: /data/staging
     volumes:
       - voneer_data:/data
@@ -29,5 +31,29 @@ services:
     depends_on:
       - api
 
+  nginx:
+    image: nginx:stable-alpine3.24
+    container_name: voneer-nginx
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - certbot_webroot:/var/www/certbot:ro
+      - letsencrypt:/etc/letsencrypt:ro
+
+  certbot:
+    image: certbot/certbot:v5.11.0
+    profiles:
+      - certificates
+    volumes:
+      - certbot_webroot:/var/www/certbot
+      - letsencrypt:/etc/letsencrypt
+
 volumes:
   voneer_data:
+  certbot_webroot:
+  letsencrypt:

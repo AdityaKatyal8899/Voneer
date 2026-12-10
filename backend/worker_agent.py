@@ -11,6 +11,7 @@ from pathlib import Path
 
 import httpx
 
+from app.config import VONEER_WORKER_SECRET
 from app.worker.transcoder import (
     package_directory_to_zip,
     transcode_to_hls,
@@ -18,8 +19,9 @@ from app.worker.transcoder import (
 )
 
 API_URL = os.getenv("VONEER_API_URL", "http://127.0.0.1:8000").rstrip("/")
-WORKER_SECRET = os.getenv("VONEER_WORKER_SECRET", "dev-worker-secret-change-me")
-POLL_INTERVAL = float(os.getenv("VONEER_POLL_INTERVAL", "2.0"))
+WORKER_SECRET = VONEER_WORKER_SECRET
+LONG_POLL_SECONDS = float(os.getenv("VONEER_LONG_POLL_SECONDS", "30.0"))
+RETRY_DELAY = float(os.getenv("VONEER_RETRY_DELAY", "5.0"))
 HEADERS = {"X-Worker-Secret": WORKER_SECRET}
 
 
@@ -108,21 +110,25 @@ def process_one_job(client: httpx.Client, job: dict) -> None:
 
 
 def main() -> None:
-    print(f"[VONEER Worker] Polling {API_URL} every {POLL_INTERVAL}s...", flush=True)
+    print(f"[VONEER Worker] Waiting for jobs from {API_URL} (long-poll {LONG_POLL_SECONDS:.0f}s)...", flush=True)
     with httpx.Client() as client:
         while True:
             try:
-                res = client.post(f"{API_URL}/api/worker/claim", headers=HEADERS, timeout=10.0)
+                res = client.post(
+                    f"{API_URL}/api/worker/claim",
+                    params={"wait": LONG_POLL_SECONDS},
+                    headers=HEADERS,
+                    timeout=LONG_POLL_SECONDS + 10.0,
+                )
                 res.raise_for_status()
                 job = res.json().get("job")
                 if job:
                     print(f"[VONEER Worker] Claimed {job['job_id']} ({job['input_filename']})", flush=True)
                     process_one_job(client, job)
                     print(f"[VONEER Worker] Finished {job['job_id']} (local files wiped)", flush=True)
-                    continue
             except Exception as err:
                 print(f"[VONEER Worker] Poll notice: {err}", flush=True)
-            time.sleep(POLL_INTERVAL)
+                time.sleep(RETRY_DELAY)
 
 
 if __name__ == "__main__":

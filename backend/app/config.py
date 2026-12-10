@@ -4,10 +4,22 @@ from cryptography.fernet import Fernet
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-VONEER_DB_PATH = os.getenv("VONEER_DB_PATH", str(BASE_DIR / "voneer.db"))
+# Load backend/.env when present (local dev) without requiring python-dotenv
+_env_file = BASE_DIR / ".env"
+if _env_file.exists():
+    for _line in _env_file.read_text(encoding="utf-8").splitlines():
+        _line = _line.strip()
+        if _line and not _line.startswith("#") and "=" in _line:
+            _k, _v = _line.split("=", 1)
+            os.environ.setdefault(_k.strip(), _v.strip())
+
 VONEER_STAGING_DIR = Path(os.getenv("VONEER_STAGING_DIR", str(BASE_DIR / "staging")))
 VONEER_TEMP_ZIP_TTL_HOURS = float(os.getenv("VONEER_TEMP_ZIP_TTL_HOURS", "24"))
+VONEER_MAX_UPLOAD_MB = int(os.getenv("VONEER_MAX_UPLOAD_MB", "500"))
+VONEER_FREE_TEST_MAX_UPLOAD_MB = int(os.getenv("VONEER_FREE_TEST_MAX_UPLOAD_MB", "100"))
 VONEER_WORKER_SECRET = os.getenv("VONEER_WORKER_SECRET", "dev-worker-secret-change-me")
+MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
+MONGODB_DB_NAME = os.getenv("MONGODB_DB_NAME", "voneer")
 VONEER_CORS_ORIGINS = [
     o.strip() for o in os.getenv("VONEER_CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()
 ]

@@ -1,144 +1,222 @@
 import hashlib
 import secrets
-import sqlite3
 import time
-from contextlib import contextmanager
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from app.config import VONEER_DB_PATH
+from pymongo import ASCENDING, DESCENDING, MongoClient, ReturnDocument
+
+from app.config import MONGODB_DB_NAME, MONGODB_URI
 from app.credits import SIGNUP_BONUS_CREDITS
+
+_client: Optional[MongoClient] = None
 
 
 def hash_api_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
 
-@contextmanager
-def get_db():
-    conn = sqlite3.connect(VONEER_DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+def get_mongo_db():
+    global _client
+    if _client is None:
+        _client = MongoClient(MONGODB_URI, serverSelectionTimeoutMS=5000)
+    return _client[MONGODB_DB_NAME]
 
 
 def init_db():
-    with get_db() as db:
-        db.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                id TEXT PRIMARY KEY,
-                email TEXT UNIQUE NOT NULL,
-                api_key_hash TEXT NOT NULL,
-                credits INTEGER NOT NULL DEFAULT 0,
-                credits_held INTEGER NOT NULL DEFAULT 0,
-                free_test_used INTEGER NOT NULL DEFAULT 0,
-                created_at REAL NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS destinations (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                provider TEXT NOT NULL,
-                endpoint_url TEXT,
-                region TEXT,
-                bucket TEXT NOT NULL,
-                prefix TEXT NOT NULL,
-                encrypted_access_key TEXT NOT NULL,
-                encrypted_secret_key TEXT NOT NULL,
-                key_hint TEXT NOT NULL,
-                created_at REAL NOT NULL,
-                FOREIGN KEY(user_id) REFERENCES users(id)
-            );
-
-            CREATE TABLE IF NOT EXISTS jobs (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                status TEXT NOT NULL,
-                progress INTEGER NOT NULL DEFAULT 0,
-                input_filename TEXT NOT NULL,
-                input_path TEXT,
-                duration_sec REAL NOT NULL DEFAULT 0,
-                options_json TEXT NOT NULL,
-                destination_type TEXT NOT NULL,
-                destination_id TEXT,
-                credits_held INTEGER NOT NULL DEFAULT 0,
-                credits_charged INTEGER NOT NULL DEFAULT 0,
-                is_free_test INTEGER NOT NULL DEFAULT 0,
-                output_url TEXT,
-                zip_path TEXT,
-                input_bytes INTEGER NOT NULL DEFAULT 0,
-                output_bytes INTEGER NOT NULL DEFAULT 0,
-                error TEXT,
-                created_at REAL NOT NULL,
-                completed_at REAL,
-                FOREIGN KEY(user_id) REFERENCES users(id)
-            );
-
-            CREATE TABLE IF NOT EXISTS transactions (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                description TEXT NOT NULL,
-                amount_usd REAL NOT NULL DEFAULT 0,
-                credits_added INTEGER NOT NULL DEFAULT 0,
-                status TEXT NOT NULL DEFAULT 'paid',
-                created_at REAL NOT NULL,
-                FOREIGN KEY(user_id) REFERENCES users(id)
-            );
-
-            CREATE TABLE IF NOT EXISTS feedback (
-                id TEXT PRIMARY KEY,
-                email TEXT,
-                topic TEXT NOT NULL DEFAULT 'experience',
-                message TEXT NOT NULL,
-                created_at REAL NOT NULL
-            );
-            """
-        )
+    db = get_mongo_db()
+    db.users.create_index([("email", ASCENDING)], unique=True)
+    db.users.create_index([("api_key_hash", ASCENDING)])
+    db.destinations.create_index([("user_id", ASCENDING)])
+    db.jobs.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
+    db.jobs.create_index([("status", ASCENDING), ("created_at", ASCENDING)])
+    db.transactions.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
+    db.feedback.create_index([("created_at", DESCENDING)])
 
 
 def create_or_get_user(email: str) -> Dict[str, Any]:
     now = time.time()
     clean_email = email.strip().lower()
-    with get_db() as db:
-        row = db.execute("SELECT * FROM users WHERE email = ?", (clean_email,)).fetchone()
-        if row:
-            return {
-                "id": row["id"],
-                "email": row["email"],
-                "credits": row["credits"],
-                "credits_held": row["credits_held"],
-                "free_test_used": bool(row["free_test_used"]),
-                "api_key": None,
-            }
-        user_id = f"usr_{secrets.token_hex(8)}"
-        raw_api_key = f"vn_live_{secrets.token_urlsafe(24)}"
-        db.execute(
-            "INSERT INTO users (id, email, api_key_hash, credits, credits_held, free_test_used, created_at) VALUES (?, ?, ?, ?, 0, 0, ?)",
-            (user_id, clean_email, hash_api_key(raw_api_key), SIGNUP_BONUS_CREDITS, now),
-        )
-        db.execute(
-            "INSERT INTO transactions (id, user_id, description, amount_usd, credits_added, status, created_at) VALUES (?, ?, ?, ?, ?, 'credited', ?)",
-            (f"txn_{secrets.token_hex(6)}", user_id, "Welcome Bonus (50 credits + 1-min free test)", 0.0, SIGNUP_BONUS_CREDITS, now),
-        )
+    db = get_mongo_db()
+    existing = db.users.find_one({"email": clean_email})
+    if existing:
         return {
-            "id": user_id,
-            "email": clean_email,
-            "credits": SIGNUP_BONUS_CREDITS,
-            "credits_held": 0,
-            "free_test_used": False,
-            "api_key": raw_api_key,
+            "id": existing["id"],
+            "email": existing["email"],
+            "credits": existing["credits"],
+            "credits_held": existing.get("credits_held", 0),
+            "free_test_used": bool(existing.get("free_test_used", False)),
+            "api_key": None,
         }
 
+    user_id = f"usr_{secrets.token_hex(8)}"
+    raw_api_key = f"vn_live_{secrets.token_urlsafe(24)}"
+    db.users.insert_one({
+        "id": user_id,
+        "email": clean_email,
+        "api_key_hash": hash_api_key(raw_api_key),
+        "credits": SIGNUP_BONUS_CREDITS,
+        "credits_held": 0,
+        "free_test_used": False,
+        "created_at": now,
+    })
+    db.transactions.insert_one({
+        "id": f"txn_{secrets.token_hex(6)}",
+        "user_id": user_id,
+        "description": "Welcome Bonus (50 credits + 1-min free test)",
+        "amount_usd": 0.0,
+        "credits_added": SIGNUP_BONUS_CREDITS,
+        "status": "credited",
+        "created_at": now,
+    })
+    return {
+        "id": user_id,
+        "email": clean_email,
+        "credits": SIGNUP_BONUS_CREDITS,
+        "credits_held": 0,
+        "free_test_used": False,
+        "api_key": raw_api_key,
+    }
 
-def get_user_by_api_key(raw_key: str) -> Optional[sqlite3.Row]:
+
+def get_user_by_api_key(raw_key: str) -> Optional[Dict[str, Any]]:
     if not raw_key:
         return None
-    hashed = hash_api_key(raw_key.strip())
-    with get_db() as db:
-        return db.execute("SELECT * FROM users WHERE api_key_hash = ?", (hashed,)).fetchone()
+    db = get_mongo_db()
+    return db.users.find_one({"api_key_hash": hash_api_key(raw_key.strip())}, {"_id": 0})
+
+
+def list_destinations(user_id: str) -> List[Dict[str, Any]]:
+    db = get_mongo_db()
+    return list(
+        db.destinations.find(
+            {"user_id": user_id},
+            {"_id": 0, "encrypted_access_key": 0, "encrypted_secret_key": 0},
+        )
+    )
+
+
+def insert_destination(doc: Dict[str, Any]) -> None:
+    get_mongo_db().destinations.insert_one(dict(doc))
+
+
+def get_destination(dest_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    query: Dict[str, Any] = {"id": dest_id}
+    if user_id is not None:
+        query["user_id"] = user_id
+    return get_mongo_db().destinations.find_one(query, {"_id": 0})
+
+
+def delete_destination_doc(dest_id: str, user_id: str) -> None:
+    get_mongo_db().destinations.delete_one({"id": dest_id, "user_id": user_id})
+
+
+def list_transactions(user_id: str) -> List[Dict[str, Any]]:
+    return list(
+        get_mongo_db().transactions.find({"user_id": user_id}, {"_id": 0}).sort("created_at", DESCENDING)
+    )
+
+
+def hold_credits_and_insert_job(user_id: str, credits_needed: int, job_doc: Dict[str, Any]) -> bool:
+    db = get_mongo_db()
+    # Atomic check-and-hold using $expr
+    updated = db.users.find_one_and_update(
+        {
+            "id": user_id,
+            "$expr": {"$gte": [{"$subtract": ["$credits", "$credits_held"]}, credits_needed]},
+        },
+        {"$inc": {"credits_held": credits_needed}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not updated:
+        return False
+    db.jobs.insert_one(dict(job_doc))
+    return True
+
+
+def get_job_doc(job_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    query: Dict[str, Any] = {"id": job_id}
+    if user_id is not None:
+        query["user_id"] = user_id
+    return get_mongo_db().jobs.find_one(query, {"_id": 0})
+
+
+def list_jobs_for_user(user_id: str, limit: int = 30) -> List[Dict[str, Any]]:
+    return list(
+        get_mongo_db()
+        .jobs.find(
+            {"user_id": user_id},
+            {"_id": 0, "input_path": 0, "zip_path": 0, "options_json": 0},
+        )
+        .sort("created_at", DESCENDING)
+        .limit(limit)
+    )
+
+
+def claim_next_job() -> Optional[Dict[str, Any]]:
+    return get_mongo_db().jobs.find_one_and_update(
+        {"status": "queued"},
+        {"$set": {"status": "processing", "progress": 5}},
+        sort=[("created_at", ASCENDING)],
+        projection={"_id": 0},
+        return_document=ReturnDocument.AFTER,
+    )
+
+
+def update_job_progress(job_id: str, progress: int) -> None:
+    get_mongo_db().jobs.update_one({"id": job_id}, {"$set": {"progress": progress}})
+
+
+def set_job_zip_path(job_id: str, zip_path: str) -> None:
+    get_mongo_db().jobs.update_one({"id": job_id}, {"$set": {"zip_path": zip_path}})
+
+
+def complete_job_and_settle(
+    job_id: str,
+    success: bool,
+    output_url: Optional[str] = None,
+    output_bytes: int = 0,
+    error: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    db = get_mongo_db()
+    job = db.jobs.find_one({"id": job_id}, {"_id": 0})
+    if not job:
+        return None
+    now = time.time()
+    held = job.get("credits_held", 0)
+    if success:
+        db.jobs.update_one(
+            {"id": job_id},
+            {
+                "$set": {
+                    "status": "completed",
+                    "progress": 100,
+                    "output_url": output_url,
+                    "output_bytes": output_bytes,
+                    "credits_charged": held,
+                    "completed_at": now,
+                }
+            },
+        )
+        if job.get("is_free_test"):
+            db.users.update_one(
+                {"id": job["user_id"]},
+                {"$set": {"free_test_used": True}, "$inc": {"credits_held": -held}},
+            )
+        else:
+            db.users.update_one(
+                {"id": job["user_id"]},
+                {"$inc": {"credits": -held, "credits_held": -held}},
+            )
+    else:
+        db.jobs.update_one(
+            {"id": job_id},
+            {"$set": {"status": "failed", "error": error or "Processing failed.", "completed_at": now}},
+        )
+        db.users.update_one({"id": job["user_id"]}, {"$inc": {"credits_held": -held}})
+    return job
+
+
+def insert_feedback(doc: Dict[str, Any]) -> None:
+    get_mongo_db().feedback.insert_one(dict(doc))
+
+

@@ -1,27 +1,66 @@
+import asyncio
+from collections import deque
 import json
 import secrets
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.config import (
     VONEER_CORS_ORIGINS,
+    VONEER_FREE_TEST_MAX_UPLOAD_MB,
+    VONEER_MAX_UPLOAD_MB,
     VONEER_STAGING_DIR,
     VONEER_TEMP_ZIP_TTL_HOURS,
     VONEER_WORKER_SECRET,
 )
 from app.credits import estimate_job_credits
 from app.crypto import decrypt_secret, encrypt_secret, mask_key
-from app.db import create_or_get_user, get_db, get_user_by_api_key, init_db
+from app.db import (
+    claim_next_job,
+    complete_job_and_settle,
+    create_or_get_user,
+    delete_destination_doc,
+    get_destination,
+    get_job_doc,
+    get_user_by_api_key,
+    hold_credits_and_insert_job,
+    init_db,
+    insert_destination,
+    insert_feedback,
+    list_destinations,
+    list_jobs_for_user,
+    list_transactions,
+    set_job_zip_path,
+    update_job_progress,
+)
 from app.worker.transcoder import probe_media
 
-app = FastAPI(title="VONEER Transcoding API", version="0.1.0")
+app = FastAPI(title="VONEER Transcoding API", version="0.2.0")
+
+_job_loop: Optional[asyncio.AbstractEventLoop] = None
+_job_event: Optional[asyncio.Event] = None
+
+
+def _ensure_job_event() -> asyncio.Event:
+    global _job_loop, _job_event
+    loop = asyncio.get_running_loop()
+    if _job_event is None or _job_loop is not loop:
+        _job_loop = loop
+        _job_event = asyncio.Event()
+    return _job_event
+
+
+def _notify_job_available() -> None:
+    if _job_loop is not None and _job_event is not None:
+        _job_loop.call_soon_threadsafe(_job_event.set)
 
 
 def cleanup_expired_zips() -> None:
@@ -36,6 +75,7 @@ def cleanup_expired_zips() -> None:
                 zf.unlink(missing_ok=True)
         except Exception:
             pass
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -53,16 +93,58 @@ def _startup() -> None:
     cleanup_expired_zips()
 
 
-def require_user(x_api_key: Optional[str] = Header(default=None)):
+def require_user(request: Request, x_api_key: Optional[str] = Header(default=None)):
     user = get_user_by_api_key(x_api_key or "")
     if not user:
+        check_rate_limit("api_auth_failure", request.client.host if request.client else "unknown", limit=30)
         raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key.")
+    check_rate_limit("api_user", user["id"], limit=120)
     return user
 
 
-def require_worker(x_worker_secret: Optional[str] = Header(default=None)):
+def require_worker(request: Request, x_worker_secret: Optional[str] = Header(default=None)):
     if not x_worker_secret or not secrets.compare_digest(x_worker_secret, VONEER_WORKER_SECRET):
+        check_rate_limit("worker_auth_failure", request.client.host if request.client else "unknown", limit=30)
         raise HTTPException(status_code=401, detail="Invalid worker secret.")
+    check_rate_limit("worker", request.client.host if request.client else "unknown", limit=60)
+
+
+_rate_lock = threading.Lock()
+_rate_buckets: Dict[str, deque] = {}
+_rate_checks = 0
+
+
+def check_rate_limit(bucket: str, subject: str, limit: int, window_sec: float = 60.0) -> None:
+    """Process-local sliding window limiter keyed by endpoint class and user/IP."""
+    global _rate_checks
+    now = time.monotonic()
+    key = f"{bucket}:{subject}"
+    with _rate_lock:
+        # Periodically discard inactive subjects to bound memory under anonymous traffic.
+        _rate_checks += 1
+        if _rate_checks % 256 == 0:
+            stale_before = now - 3600.0
+            for stale_key, timestamps in list(_rate_buckets.items()):
+                while timestamps and timestamps[0] <= stale_before:
+                    timestamps.popleft()
+                if not timestamps:
+                    _rate_buckets.pop(stale_key, None)
+        q = _rate_buckets.setdefault(key, deque())
+        while q and now - q[0] >= window_sec:
+            q.popleft()
+        if len(q) >= limit:
+            retry_after = max(1, int(window_sec - (now - q[0])) + 1)
+            raise HTTPException(
+                status_code=429,
+                detail=f"Rate limit exceeded. Try again in {retry_after}s.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        q.append(now)
+
+
+def _client_ip(request: Request) -> str:
+    """Use the direct peer address; forwarded headers are untrusted by default."""
+    return request.client.host if request.client else "unknown"
 
 
 class BootstrapRequest(BaseModel):
@@ -97,115 +179,129 @@ class CompletePayload(BaseModel):
 
 
 @app.get("/health")
-def health() -> Dict[str, str]:
-    return {"status": "ok", "service": "voneer-api"}
+def health(request: Request) -> Dict[str, str]:
+    check_rate_limit("health", _client_ip(request), limit=30)
+    return {"status": "ok", "service": "voneer-api", "db": "mongodb"}
 
 
 @app.post("/api/users/bootstrap")
-def bootstrap_user(req: BootstrapRequest) -> Dict[str, Any]:
+def bootstrap_user(request: Request, req: BootstrapRequest) -> Dict[str, Any]:
+    check_rate_limit("bootstrap", _client_ip(request), limit=5, window_sec=900)
     return create_or_get_user(req.email)
 
 
 @app.post("/api/feedback")
-def submit_feedback(req: FeedbackRequest) -> Dict[str, Any]:
+def submit_feedback(request: Request, req: FeedbackRequest) -> Dict[str, Any]:
+    check_rate_limit("feedback", _client_ip(request), limit=5, window_sec=3600)
     fb_id = f"fb_{secrets.token_hex(6)}"
-    with get_db() as db:
-        db.execute(
-            "INSERT INTO feedback (id, email, topic, message, created_at) VALUES (?, ?, ?, ?, ?)",
-            (fb_id, (req.email or "").strip() or None, req.topic.strip(), req.message.strip(), time.time()),
-        )
+    insert_feedback({
+        "id": fb_id,
+        "email": (req.email or "").strip() or None,
+        "topic": req.topic.strip(),
+        "message": req.message.strip(),
+        "created_at": time.time(),
+    })
     return {"ok": True, "id": fb_id}
 
 
 @app.get("/api/me")
 def get_me(user=Depends(require_user)) -> Dict[str, Any]:
-    with get_db() as db:
-        dests = db.execute(
-            "SELECT id, provider, endpoint_url, region, bucket, prefix, key_hint, created_at FROM destinations WHERE user_id = ?",
-            (user["id"],),
-        ).fetchall()
-        txns = db.execute(
-            "SELECT id, description, amount_usd, credits_added, status, created_at FROM transactions WHERE user_id = ? ORDER BY created_at DESC",
-            (user["id"],),
-        ).fetchall()
-        total_granted = sum(t["credits_added"] for t in txns) or max(50, user["credits"])
-        paid_txns = [t for t in txns if t["amount_usd"] > 0]
-        plan_name = paid_txns[0]["description"] if paid_txns else "Free Trial (50 cr + 1-min test)"
+    dests = list_destinations(user["id"])
+    txns = list_transactions(user["id"])
+    total_granted = sum(t.get("credits_added", 0) for t in txns) or max(50, user.get("credits", 50))
+    paid_txns = [t for t in txns if t.get("amount_usd", 0) > 0]
+    plan_name = paid_txns[0]["description"] if paid_txns else "Free Trial (50 cr + 1-min test)"
     return {
         "id": user["id"],
         "email": user["email"],
         "credits": user["credits"],
-        "credits_held": user["credits_held"],
+        "credits_held": user.get("credits_held", 0),
         "total_credits_granted": total_granted,
         "plan_name": plan_name,
-        "free_test_used": bool(user["free_test_used"]),
-        "destinations": [dict(d) for d in dests],
-        "transactions": [dict(t) for t in txns],
+        "free_test_used": bool(user.get("free_test_used", False)),
+        "destinations": dests,
+        "transactions": txns,
     }
 
 
 @app.get("/api/jobs")
 def list_jobs(user=Depends(require_user)) -> Dict[str, Any]:
-    with get_db() as db:
-        rows = db.execute(
-            """
-            SELECT id, status, progress, input_filename, duration_sec, destination_type,
-                   credits_held, credits_charged, is_free_test, output_url, input_bytes,
-                   output_bytes, error, created_at, completed_at
-            FROM jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 30
-            """,
-            (user["id"],),
-        ).fetchall()
-    return {"jobs": [dict(r) for r in rows]}
+    return {"jobs": list_jobs_for_user(user["id"])}
+
+
+@app.post("/api/credits/topup")
+def topup_credits(user=Depends(require_user)) -> Dict[str, Any]:
+    check_rate_limit("topup", user["id"], limit=2)
+    raise HTTPException(
+        status_code=503,
+        detail="Available soon to top-up. Try the free transcoding in the meantime.",
+    )
+
+
+@app.get("/api/transactions/{txn_id}/receipt")
+def download_transaction_receipt(txn_id: str, user=Depends(require_user)):
+    check_rate_limit("receipt_download", user["id"], limit=3)
+    txns = list_transactions(user["id"])
+    txn = next((t for t in txns if t["id"] == txn_id), None)
+    if not txn:
+        raise HTTPException(status_code=404, detail="Transaction receipt not found.")
+    issued = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(txn["created_at"]))
+    body = (
+        "VONEER TRANSACTION RECEIPT\n"
+        "==========================\n"
+        f"Receipt ID   : {txn['id']}\n"
+        f"Account      : {user['email']}\n"
+        f"Issued       : {issued}\n"
+        f"Description  : {txn['description']}\n"
+        f"Credits      : +{txn['credits_added']}\n"
+        f"Amount (USD) : ${txn['amount_usd']:.2f}\n"
+        f"Status       : {txn['status'].upper()}\n"
+    )
+    return PlainTextResponse(
+        body,
+        headers={"Content-Disposition": f'attachment; filename="{txn_id}_receipt.txt"'},
+    )
 
 
 @app.post("/api/destinations")
 def save_destination(req: DestinationRequest, user=Depends(require_user)) -> Dict[str, Any]:
+    check_rate_limit("bucket_add", user["id"], limit=3)
     dest_id = f"dst_{secrets.token_hex(8)}"
-    now = time.time()
-    with get_db() as db:
-        db.execute(
-            """
-            INSERT INTO destinations (
-                id, user_id, provider, endpoint_url, region, bucket, prefix,
-                encrypted_access_key, encrypted_secret_key, key_hint, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                dest_id,
-                user["id"],
-                req.provider,
-                req.endpoint_url,
-                req.region,
-                req.bucket,
-                req.prefix.strip("/"),
-                encrypt_secret(req.access_key_id.strip()),
-                encrypt_secret(req.secret_access_key.strip()),
-                mask_key(req.access_key_id.strip()),
-                now,
-            ),
-        )
+    clean_access = req.access_key_id.strip()
+    clean_secret = req.secret_access_key.strip()
+    clean_prefix = req.prefix.strip("/")
+    insert_destination({
+        "id": dest_id,
+        "user_id": user["id"],
+        "provider": req.provider,
+        "endpoint_url": req.endpoint_url,
+        "region": req.region,
+        "bucket": req.bucket,
+        "prefix": clean_prefix,
+        "encrypted_access_key": encrypt_secret(clean_access),
+        "encrypted_secret_key": encrypt_secret(clean_secret),
+        "key_hint": mask_key(clean_access),
+        "created_at": time.time(),
+    })
     return {
         "id": dest_id,
         "provider": req.provider,
         "bucket": req.bucket,
-        "prefix": req.prefix.strip("/"),
-        "key_hint": mask_key(req.access_key_id),
+        "prefix": clean_prefix,
+        "key_hint": mask_key(clean_access),
     }
 
 
 @app.delete("/api/destinations/{dest_id}")
 def delete_destination(dest_id: str, user=Depends(require_user)) -> Dict[str, bool]:
-    with get_db() as db:
-        db.execute(
-            "DELETE FROM destinations WHERE id = ? AND user_id = ?",
-            (dest_id, user["id"]),
-        )
+    check_rate_limit("destination_delete", user["id"], limit=10)
+    delete_destination_doc(dest_id, user["id"])
     return {"ok": True}
 
 
 @app.post("/api/jobs")
 def submit_job(
+    request: Request,
     file: UploadFile = File(...),
     abr: bool = Form(False),
     encrypt_and_sprites: bool = Form(False),
@@ -215,8 +311,15 @@ def submit_job(
     use_free_test: bool = Form(False),
     user=Depends(require_user),
 ) -> Dict[str, Any]:
+    check_rate_limit("upload", user["id"], limit=1)
     if destination_type not in ("zip", "r2", "s3"):
         raise HTTPException(status_code=400, detail="destination_type must be zip, r2, or s3.")
+
+    max_mb = VONEER_FREE_TEST_MAX_UPLOAD_MB if use_free_test else VONEER_MAX_UPLOAD_MB
+    max_bytes = max_mb * 1024 * 1024
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > max_bytes + (2 * 1024 * 1024):
+        raise HTTPException(status_code=413, detail=f"File exceeds {max_mb} MB upload limit.")
 
     job_id = f"job_{secrets.token_hex(8)}"
     job_dir = VONEER_STAGING_DIR / job_id
@@ -225,9 +328,16 @@ def submit_job(
     input_path = job_dir / safe_name
 
     try:
+        input_bytes = 0
         with input_path.open("wb") as out_f:
-            shutil.copyfileobj(file.file, out_f)
-        input_bytes = input_path.stat().st_size
+            while True:
+                chunk = file.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                input_bytes += len(chunk)
+                if input_bytes > max_bytes:
+                    raise HTTPException(status_code=413, detail=f"File exceeds {max_mb} MB upload limit.")
+                out_f.write(chunk)
 
         meta = probe_media(str(input_path))
         duration_sec = meta["duration_sec"]
@@ -236,8 +346,8 @@ def submit_job(
         ]
         extra_audio = max(0, len(audio_indices) - 1) if audio_indices else 0
 
-        is_free = bool(use_free_test and not user["free_test_used"])
-        if use_free_test and user["free_test_used"]:
+        is_free = bool(use_free_test and not user.get("free_test_used", False))
+        if use_free_test and user.get("free_test_used", False):
             raise HTTPException(status_code=402, detail="Free 1-minute test already used.")
 
         credits_needed = estimate_job_credits(
@@ -248,57 +358,49 @@ def submit_job(
             is_free_test=is_free,
         )
 
-        with get_db() as db:
-            if destination_type in ("r2", "s3"):
-                if not destination_id:
-                    raise HTTPException(status_code=400, detail="destination_id required for r2/s3.")
-                dst = db.execute(
-                    "SELECT id FROM destinations WHERE id = ? AND user_id = ?",
-                    (destination_id, user["id"]),
-                ).fetchone()
-                if not dst:
-                    raise HTTPException(status_code=404, detail="Destination not found.")
+        if destination_type in ("r2", "s3"):
+            if not destination_id:
+                raise HTTPException(status_code=400, detail="destination_id required for r2/s3.")
+            if not get_destination(destination_id, user["id"]):
+                raise HTTPException(status_code=404, detail="Destination not found.")
 
-            fresh_user = db.execute("SELECT credits, credits_held FROM users WHERE id = ?", (user["id"],)).fetchone()
-            available = fresh_user["credits"] - fresh_user["credits_held"]
-            if available < credits_needed:
-                raise HTTPException(
-                    status_code=402,
-                    detail=f"Insufficient credits: need {credits_needed}, available {available}.",
-                )
-
-            db.execute(
-                "UPDATE users SET credits_held = credits_held + ? WHERE id = ?",
-                (credits_needed, user["id"]),
+        options = {
+            "abr": abr,
+            "encrypt_and_sprites": encrypt_and_sprites,
+            "selected_audio_indices": audio_indices,
+        }
+        ok = hold_credits_and_insert_job(
+            user["id"],
+            credits_needed,
+            {
+                "id": job_id,
+                "user_id": user["id"],
+                "status": "queued",
+                "progress": 0,
+                "input_filename": safe_name,
+                "input_path": str(input_path),
+                "duration_sec": duration_sec,
+                "options_json": json.dumps(options),
+                "destination_type": destination_type,
+                "destination_id": destination_id,
+                "credits_held": credits_needed,
+                "credits_charged": 0,
+                "is_free_test": is_free,
+                "output_url": None,
+                "zip_path": None,
+                "input_bytes": input_bytes,
+                "output_bytes": 0,
+                "error": None,
+                "created_at": time.time(),
+                "completed_at": None,
+            },
+        )
+        if not ok:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Insufficient credits: need {credits_needed}.",
             )
-            options = {
-                "abr": abr,
-                "encrypt_and_sprites": encrypt_and_sprites,
-                "selected_audio_indices": audio_indices,
-            }
-            db.execute(
-                """
-                INSERT INTO jobs (
-                    id, user_id, status, progress, input_filename, input_path, duration_sec,
-                    options_json, destination_type, destination_id, credits_held, is_free_test,
-                    input_bytes, created_at
-                ) VALUES (?, ?, 'queued', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    job_id,
-                    user["id"],
-                    safe_name,
-                    str(input_path),
-                    duration_sec,
-                    json.dumps(options),
-                    destination_type,
-                    destination_id,
-                    credits_needed,
-                    1 if is_free else 0,
-                    input_bytes,
-                    time.time(),
-                ),
-            )
+        _notify_job_available()
     except HTTPException:
         shutil.rmtree(job_dir, ignore_errors=True)
         raise
@@ -318,11 +420,7 @@ def submit_job(
 
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str, user=Depends(require_user)) -> Dict[str, Any]:
-    with get_db() as db:
-        row = db.execute(
-            "SELECT * FROM jobs WHERE id = ? AND user_id = ?",
-            (job_id, user["id"]),
-        ).fetchone()
+    row = get_job_doc(job_id, user["id"])
     if not row:
         raise HTTPException(status_code=404, detail="Job not found.")
     return {
@@ -333,49 +431,51 @@ def get_job(job_id: str, user=Depends(require_user)) -> Dict[str, Any]:
         "duration_sec": row["duration_sec"],
         "destination_type": row["destination_type"],
         "credits_held": row["credits_held"],
-        "credits_charged": row["credits_charged"],
-        "output_url": row["output_url"],
-        "input_bytes": row["input_bytes"],
-        "output_bytes": row["output_bytes"],
-        "error": row["error"],
+        "credits_charged": row.get("credits_charged", 0),
+        "output_url": row.get("output_url"),
+        "input_bytes": row.get("input_bytes", 0),
+        "output_bytes": row.get("output_bytes", 0),
+        "error": row.get("error"),
     }
 
 
 @app.get("/api/jobs/{job_id}/download")
 def download_job_zip(job_id: str, user=Depends(require_user)):
-    with get_db() as db:
-        row = db.execute(
-            "SELECT zip_path, input_filename FROM jobs WHERE id = ? AND user_id = ?",
-            (job_id, user["id"]),
-        ).fetchone()
-    if not row or not row["zip_path"] or not Path(row["zip_path"]).exists():
+    row = get_job_doc(job_id, user["id"])
+    if not row or not row.get("zip_path") or not Path(row["zip_path"]).exists():
         raise HTTPException(status_code=404, detail="ZIP output not available or already expired.")
     return FileResponse(row["zip_path"], media_type="application/zip", filename=f"{job_id}_hls.zip")
 
 
 @app.post("/api/worker/claim", dependencies=[Depends(require_worker)])
-def worker_claim() -> Dict[str, Any]:
-    with get_db() as db:
-        job = db.execute(
-            "SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1"
-        ).fetchone()
+async def worker_claim(wait: float = 0.0) -> Dict[str, Any]:
+    job = await asyncio.to_thread(claim_next_job)
+    if not job and wait > 0:
+        event = _ensure_job_event()
+        event.clear()
+        job = await asyncio.to_thread(claim_next_job)
         if not job:
-            return {"job": None}
+            try:
+                await asyncio.wait_for(event.wait(), timeout=min(wait, 30.0))
+            except asyncio.TimeoutError:
+                pass
+            job = await asyncio.to_thread(claim_next_job)
+    if not job:
+        return {"job": None}
 
-        db.execute("UPDATE jobs SET status = 'processing', progress = 5 WHERE id = ?", (job["id"],))
-        dest_payload = None
-        if job["destination_id"]:
-            dst = db.execute("SELECT * FROM destinations WHERE id = ?", (job["destination_id"],)).fetchone()
-            if dst:
-                dest_payload = {
-                    "provider": dst["provider"],
-                    "endpoint_url": dst["endpoint_url"],
-                    "region": dst["region"],
-                    "bucket": dst["bucket"],
-                    "prefix": dst["prefix"],
-                    "access_key_id": decrypt_secret(dst["encrypted_access_key"]),
-                    "secret_access_key": decrypt_secret(dst["encrypted_secret_key"]),
-                }
+    dest_payload = None
+    if job.get("destination_id"):
+        dst = await asyncio.to_thread(get_destination, job["destination_id"])
+        if dst:
+            dest_payload = {
+                "provider": dst["provider"],
+                "endpoint_url": dst.get("endpoint_url"),
+                "region": dst.get("region"),
+                "bucket": dst["bucket"],
+                "prefix": dst.get("prefix", ""),
+                "access_key_id": decrypt_secret(dst["encrypted_access_key"]),
+                "secret_access_key": decrypt_secret(dst["encrypted_secret_key"]),
+            }
 
     return {
         "job": {
@@ -391,17 +491,15 @@ def worker_claim() -> Dict[str, Any]:
 
 @app.get("/api/worker/input/{job_id}", dependencies=[Depends(require_worker)])
 def worker_download_input(job_id: str):
-    with get_db() as db:
-        job = db.execute("SELECT input_path, input_filename FROM jobs WHERE id = ?", (job_id,)).fetchone()
-    if not job or not job["input_path"] or not Path(job["input_path"]).exists():
+    job = get_job_doc(job_id)
+    if not job or not job.get("input_path") or not Path(job["input_path"]).exists():
         raise HTTPException(status_code=404, detail="Input file missing.")
     return FileResponse(job["input_path"], filename=job["input_filename"])
 
 
 @app.post("/api/worker/progress/{job_id}", dependencies=[Depends(require_worker)])
 def worker_progress(job_id: str, body: ProgressUpdate) -> Dict[str, bool]:
-    with get_db() as db:
-        db.execute("UPDATE jobs SET progress = ? WHERE id = ?", (body.progress, job_id))
+    update_job_progress(job_id, body.progress)
     return {"ok": True}
 
 
@@ -412,47 +510,21 @@ def worker_upload_zip(job_id: str, file: UploadFile = File(...)) -> Dict[str, st
     zip_path = zip_dir / f"{job_id}.zip"
     with zip_path.open("wb") as out_f:
         shutil.copyfileobj(file.file, out_f)
-    with get_db() as db:
-        db.execute("UPDATE jobs SET zip_path = ? WHERE id = ?", (str(zip_path), job_id))
+    set_job_zip_path(job_id, str(zip_path))
     return {"output_url": f"/api/jobs/{job_id}/download"}
 
 
 @app.post("/api/worker/complete/{job_id}", dependencies=[Depends(require_worker)])
 def worker_complete(job_id: str, payload: CompletePayload) -> Dict[str, Any]:
-    now = time.time()
-    with get_db() as db:
-        job = db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if not job:
-            raise HTTPException(status_code=404, detail="Job not found.")
-
-        held = job["credits_held"]
-        if payload.success:
-            db.execute(
-                """
-                UPDATE jobs SET status = 'completed', progress = 100, output_url = ?,
-                output_bytes = ?, credits_charged = ?, completed_at = ? WHERE id = ?
-                """,
-                (payload.output_url, payload.output_bytes, held, now, job_id),
-            )
-            if job["is_free_test"]:
-                db.execute(
-                    "UPDATE users SET free_test_used = 1, credits_held = MAX(0, credits_held - ?) WHERE id = ?",
-                    (held, job["user_id"]),
-                )
-            else:
-                db.execute(
-                    "UPDATE users SET credits = MAX(0, credits - ?), credits_held = MAX(0, credits_held - ?) WHERE id = ?",
-                    (held, held, job["user_id"]),
-                )
-        else:
-            db.execute(
-                "UPDATE jobs SET status = 'failed', error = ?, completed_at = ? WHERE id = ?",
-                (payload.error or "Processing failed.", now, job_id),
-            )
-            db.execute(
-                "UPDATE users SET credits_held = MAX(0, credits_held - ?) WHERE id = ?",
-                (held, job["user_id"]),
-            )
+    job = complete_job_and_settle(
+        job_id=job_id,
+        success=payload.success,
+        output_url=payload.output_url,
+        output_bytes=payload.output_bytes,
+        error=payload.error,
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
 
     # Zero-retention: immediately delete staged raw input directory & sweep expired ZIPs
     shutil.rmtree(VONEER_STAGING_DIR / job_id, ignore_errors=True)
