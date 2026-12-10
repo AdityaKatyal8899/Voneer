@@ -38,7 +38,7 @@ const packs = [
   { name: 'Foundation Pack', price: '$10', minutes: '800', rate: '8,000 credits · 12 months', description: 'Prepaid pay-as-you-go · 720p max', featured: true },
 ]
 
-const API_BASE = (process.env.NEXT_PUBLIC_VONEER_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
+const API_BASE = (process.env.NEXT_PUBLIC_VONEER_API_URL || 'https://voneer-api.duckdns.org').replace(/\/$/, '')
 
 export function Landing({ user = null }: { user?: AppUser | null }) {
   const [packDollars, setPackDollars] = useState(10)
