@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { ArrowRight, AudioLines, Check, HelpCircle, LockKeyhole, Play, ShieldCheck, Zap } from 'lucide-react'
 import { PublicNav } from '@/components/public-nav'
 import { AppUser } from '@/components/app-topbar'
+import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
 
 const modules = [
   { id: 'base', icon: Play, title: '720p HLS Base', credits: 10, desc: 'Required base output. Clean H.264 HLS segments tuned for any player.', locked: true },
@@ -57,6 +58,7 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
   const [abr, setAbr] = useState(true)
   const [extraAudio, setExtraAudio] = useState(false)
   const [encrypt, setEncrypt] = useState(true)
+  const [paymentNoticeOpen, setPaymentNoticeOpen] = useState(false)
 
   const bonusCredits = packDollars >= 100 ? 10000 : packDollars >= 50 ? 4000 : packDollars >= 25 ? 1000 : 0
   const packCredits = packDollars * 800 + bonusCredits
@@ -66,6 +68,7 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
   const jobsPerPack = Math.floor(packCredits / jobCredits)
 
   return (
+    <>
     <div className="landing-shell">
       <PublicNav user={user} active="pricing" />
 
@@ -140,9 +143,9 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
               <li><Check size={14} /> <span>Up to <strong>2 concurrent jobs</strong> · 720p max output</span></li>
               <li><Check size={14} /> <span>Zero retention — 0 KB kept on our servers</span></li>
             </ul>
-            <Link href="/#early-access" className="pack-button">
+            <button type="button" className="pack-button" onClick={() => setPaymentNoticeOpen(true)}>
               Get {packCredits.toLocaleString()} Credits (${packDollars}) <ArrowRight size={16} />
-            </Link>
+            </button>
           </article>
         </section>
 
@@ -254,5 +257,7 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
         </div>
       </footer>
     </div>
+    <PaymentSoonDialog open={paymentNoticeOpen} onClose={() => setPaymentNoticeOpen(false)} />
+    </>
   )
 }

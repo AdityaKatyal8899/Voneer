@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Menu, Plus, X } from 'lucide-react'
 import { BrandIcon } from '@/components/brand-icon'
 import { getCreditRingColor } from '@/lib/voneer-api'
+import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
 
 export type AppUser = {
   name?: string | null
@@ -33,6 +34,7 @@ export function AppTopbar({
 }) {
   const [imgError, setImgError] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [paymentNoticeOpen, setPaymentNoticeOpen] = useState(false)
   const ringColor = credits !== null ? getCreditRingColor(credits, totalGranted) : '#16a34a'
   const initials = (user.name || user.email || 'V').slice(0, 2).toUpperCase()
 
@@ -67,9 +69,9 @@ export function AppTopbar({
           </span>
         </div>
 
-        <Link href="/pricing" className="topup" aria-label="Top up credits">
+        <button type="button" className="topup" aria-label="Top up credits" onClick={() => setPaymentNoticeOpen(true)}>
           <Plus size={15} /> <span>Top up</span>
-        </Link>
+        </button>
 
         <Link href="/profile" className="avatar-pill" title="View profile & receipts" aria-label="Profile">
           <span className="avatar-ring" style={{ borderColor: ringColor }}>
@@ -121,6 +123,7 @@ export function AppTopbar({
           </Link>
         </nav>
       )}
+      <PaymentSoonDialog open={paymentNoticeOpen} onClose={() => setPaymentNoticeOpen(false)} />
     </header>
   )
 }

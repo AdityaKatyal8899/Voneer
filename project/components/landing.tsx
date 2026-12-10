@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useState } from 'react'
 import { ArrowRight, AudioLines, Check, Cloud, LockKeyhole, Play, ShieldCheck, Sparkles, UploadCloud, X, Zap } from 'lucide-react'
 import { PublicNav } from '@/components/public-nav'
+import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
 import { AppUser } from '@/components/app-topbar'
 
 const steps = [
@@ -47,6 +48,7 @@ export function Landing({ user = null }: { user?: AppUser | null }) {
   const [fbMessage, setFbMessage] = useState('')
   const [submitted, setSubmitted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [paymentNoticeOpen, setPaymentNoticeOpen] = useState(false)
   const bonusCredits = packDollars >= 100 ? 10000 : packDollars >= 50 ? 4000 : packDollars >= 25 ? 1000 : 0
   const packCredits = packDollars * 800 + bonusCredits
   const packBaseMins = Math.round(packCredits / 10)
@@ -191,9 +193,9 @@ export function Landing({ user = null }: { user?: AppUser | null }) {
                   <span>Up to <strong className="font-mono">{packBaseMins.toLocaleString()}</strong> mins{bonusCredits > 0 ? ` (+${bonusCredits.toLocaleString()} cr bonus)` : ''}</span>
                   <span className="font-mono">{packCredits.toLocaleString()} credits · 12 mos</span>
                 </div>
-                <Link href="/dashboard" className="pack-button">
+                <button type="button" className="pack-button" onClick={() => setPaymentNoticeOpen(true)}>
                   Choose ${packDollars} Pack <ArrowRight size={16} />
-                </Link>
+                </button>
               </article>
             ))}
           </div>
@@ -256,6 +258,7 @@ export function Landing({ user = null }: { user?: AppUser | null }) {
           <p className="credits-footnote">Credits are valid for 12 months. No monthly fees. No streaming lock-in.</p>
         </section>
       </main>
+      <PaymentSoonDialog open={paymentNoticeOpen} onClose={() => setPaymentNoticeOpen(false)} />
 
       <footer>
         <div className="footer-inner">

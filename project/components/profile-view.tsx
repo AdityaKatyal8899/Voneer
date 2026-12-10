@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { ArrowRight, Check, CreditCard, LogOut, Printer, ShieldCheck } from 'lucide-react'
 import { AppTopbar, AppUser } from '@/components/app-topbar'
+import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
 import { API_BASE, ensureVoneerApiKey, getCreditRingColor } from '@/lib/voneer-api'
 
 type Transaction = {
@@ -30,6 +31,7 @@ export function ProfileView({
   const [bucketCount, setBucketCount] = useState(0)
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [imgError, setImgError] = useState(false)
+  const [paymentNoticeOpen, setPaymentNoticeOpen] = useState(false)
 
   useEffect(() => {
     const load = async () => {
@@ -164,9 +166,9 @@ export function ProfileView({
               <p>
                 Up to <strong>{credits !== null ? Math.floor(credits / 10).toLocaleString() : '—'} base minutes</strong> remaining (out of {totalGranted.toLocaleString()} cr granted).
               </p>
-              <Link href="/pricing" className="hero-primary">
+              <button type="button" className="hero-primary" onClick={() => setPaymentNoticeOpen(true)}>
                 Top Up Credits <ArrowRight size={15} />
-              </Link>
+              </button>
             </div>
           </article>
         </section>
@@ -221,6 +223,7 @@ export function ProfileView({
           )}
         </section>
       </main>
+      <PaymentSoonDialog open={paymentNoticeOpen} onClose={() => setPaymentNoticeOpen(false)} />
 
       <footer>
         <div className="footer-inner">
