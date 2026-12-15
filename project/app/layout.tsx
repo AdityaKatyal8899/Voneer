@@ -11,8 +11,27 @@ export const metadata: Metadata = {
   description: 'A zero-retention video processing workbench. Transcode to HLS, deliver to your storage, and pay only for what you use.',
   icons: { icon: '/icon.svg' },
 }
-export const viewport: Viewport = { themeColor: '#f7f4eb', colorScheme: 'light' }
+export const viewport: Viewport = { themeColor: '#f7f4eb', colorScheme: 'light dark' }
+
+const themeInitScript = `
+(function() {
+  try {
+    var saved = localStorage.getItem('voneer_theme');
+    var theme = saved === 'dark' || saved === 'light'
+      ? saved
+      : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    document.documentElement.dataset.theme = theme;
+  } catch (e) {}
+})();
+`
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en" className="bg-background"><body className={`${inter.variable} ${space.variable} ${mono.variable} font-sans antialiased`}>{children}</body></html>
+  return (
+    <html lang="en" className="bg-background" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className={`${inter.variable} ${space.variable} ${mono.variable} font-sans antialiased`}>{children}</body>
+    </html>
+  )
 }

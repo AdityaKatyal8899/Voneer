@@ -259,7 +259,16 @@ def get_me(user=Depends(require_user)) -> Dict[str, Any]:
 
 @app.get("/api/jobs")
 def list_jobs(user=Depends(require_user)) -> Dict[str, Any]:
-    return {"jobs": list_jobs_for_user(user["id"])}
+    now = time.time()
+    ttl_sec = VONEER_TEMP_ZIP_TTL_HOURS * 3600.0
+    jobs = list_jobs_for_user(user["id"])
+    for j in jobs:
+        if j.get("destination_type") == "zip" and j.get("status") == "completed":
+            base_ts = j.get("completed_at") or j.get("created_at") or now
+            expires_at = base_ts + ttl_sec
+            j["zip_expires_at"] = expires_at
+            j["zip_expired"] = now >= expires_at
+    return {"jobs": jobs}
 
 
 @app.post("/api/credits/topup")
@@ -475,7 +484,14 @@ def get_job(job_id: str, user=Depends(require_user)) -> Dict[str, Any]:
 @app.get("/api/jobs/{job_id}/download")
 def download_job_zip(job_id: str, user=Depends(require_user)):
     row = get_job_doc(job_id, user["id"])
-    if not row or not row.get("zip_path") or not Path(row["zip_path"]).exists():
+    if not row:
+        raise HTTPException(status_code=404, detail="ZIP output not available or already expired.")
+    base_ts = row.get("completed_at") or row.get("created_at") or 0
+    if base_ts and time.time() >= base_ts + (VONEER_TEMP_ZIP_TTL_HOURS * 3600.0):
+        if row.get("zip_path"):
+            Path(row["zip_path"]).unlink(missing_ok=True)
+        raise HTTPException(status_code=410, detail="ZIP output expired after 24h.")
+    if not row.get("zip_path") or not Path(row["zip_path"]).exists():
         raise HTTPException(status_code=404, detail="ZIP output not available or already expired.")
     return FileResponse(row["zip_path"], media_type="application/zip", filename=f"{job_id}_hls.zip")
 

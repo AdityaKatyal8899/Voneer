@@ -19,6 +19,9 @@ type JobRow = {
   output_bytes: number
   error: string | null
   created_at: number
+  completed_at?: number | null
+  zip_expires_at?: number | null
+  zip_expired?: boolean
 }
 
 export function JobsView({ user }: { user: AppUser }) {
@@ -74,6 +77,10 @@ export function JobsView({ user }: { user: AppUser }) {
     if (!apiKey) return
     const fullUrl = urlPath.startsWith('/') ? `${API_BASE}${urlPath}` : urlPath
     const res = await fetch(fullUrl, { headers: voneerAuthHeaders(apiKey) })
+    if (res.status === 404 || res.status === 410) {
+      setJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, zip_expired: true } : j)))
+      return
+    }
     if (!res.ok) return
     const blob = await res.blob()
     const blobUrl = URL.createObjectURL(blob)
@@ -142,30 +149,48 @@ export function JobsView({ user }: { user: AppUser }) {
                       <td className="font-mono">{j.destination_type.toUpperCase()}</td>
                       <td className="font-mono">{j.is_free_test ? 'FREE TEST' : `${j.credits_charged} cr`}</td>
                       <td>
-                        {j.output_url && j.destination_type === 'zip' ? (
-                          <button type="button" className="topup" onClick={() => downloadZip(j.output_url!, j.id)}>
-                            <ArrowDownToLine size={13} /> <span>Download ZIP</span>
-                          </button>
-                        ) : j.output_url ? (
-                          <div className="jobs-actions">
-                            <button
-                              type="button"
-                              className="topup"
-                              onClick={async () => {
-                                await navigator.clipboard.writeText(j.output_url!)
-                                setCopiedId(j.id)
-                                setTimeout(() => setCopiedId(null), 1800)
-                              }}
-                            >
-                              {copiedId === j.id ? <><Check size={13} /> <span>Copied</span></> : <><Copy size={13} /> <span>Copy .m3u8</span></>}
-                            </button>
-                            <Link href={`/player?url=${encodeURIComponent(j.output_url)}`} className="topup">
-                              <Play size={13} /> <span>Test</span>
-                            </Link>
-                          </div>
-                        ) : (
-                          <span className="job-sub">{j.error ? j.error.slice(0, 48) : '—'}</span>
-                        )}
+                        {(() => {
+                          if (j.destination_type === 'zip' && j.status === 'completed') {
+                            const nowSec = Date.now() / 1000
+                            const expiresAt = j.zip_expires_at ?? ((j.completed_at || j.created_at) + 24 * 3600)
+                            const isExpired = Boolean(j.zip_expired) || nowSec >= expiresAt
+                            if (isExpired) {
+                              return <span className="status-pill status-pill-err">EXPIRED (24H)</span>
+                            }
+                            const hoursLeft = Math.max(1, Math.ceil((expiresAt - nowSec) / 3600))
+                            return j.output_url ? (
+                              <div className="jobs-actions">
+                                <button type="button" className="topup" onClick={() => downloadZip(j.output_url!, j.id)}>
+                                  <ArrowDownToLine size={13} /> <span>Download ZIP</span>
+                                </button>
+                                <span className="job-sub font-mono">{hoursLeft}h left</span>
+                              </div>
+                            ) : (
+                              <span className="status-pill status-pill-err">EXPIRED (24H)</span>
+                            )
+                          }
+                          if (j.output_url) {
+                            return (
+                              <div className="jobs-actions">
+                                <button
+                                  type="button"
+                                  className="topup"
+                                  onClick={async () => {
+                                    await navigator.clipboard.writeText(j.output_url!)
+                                    setCopiedId(j.id)
+                                    setTimeout(() => setCopiedId(null), 1800)
+                                  }}
+                                >
+                                  {copiedId === j.id ? <><Check size={13} /> <span>Copied</span></> : <><Copy size={13} /> <span>Copy .m3u8</span></>}
+                                </button>
+                                <Link href={`/player?url=${encodeURIComponent(j.output_url)}`} className="topup">
+                                  <Play size={13} /> <span>Test</span>
+                                </Link>
+                              </div>
+                            )
+                          }
+                          return <span className="job-sub">{j.error ? j.error.slice(0, 48) : '—'}</span>
+                        })()}
                       </td>
                     </tr>
                   ))}

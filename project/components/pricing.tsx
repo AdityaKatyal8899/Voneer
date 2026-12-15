@@ -11,7 +11,7 @@ const modules = [
   { id: 'base', icon: Play, title: '720p HLS Base', credits: 10, desc: 'Required base output. Clean H.264 HLS segments tuned for any player.', locked: true },
   { id: 'abr', icon: Zap, title: 'ABR Ladder (720p / 480p / 360p)', credits: 8, desc: 'Three adaptive streams from one decode so viewers on slow Wi-Fi never buffer.' },
   { id: 'audio', icon: AudioLines, title: 'Extra Audio Track', credits: 2, desc: 'Per additional demuxed language track (1st track is included free).' },
-  { id: 'encrypt', icon: LockKeyhole, title: 'AES-128 + VTT Hover Sprites', credits: 3, desc: 'Native HLS segment encryption plus hover-scrubbing preview thumbnails.' },
+  { id: 'encrypt', icon: LockKeyhole, title: 'AES-128 + VTT Hover Sprites', credits: 3, desc: 'HLS segment encryption (not hardware DRM; pair with auth-gated keys) plus hover-scrubbing thumbnails.' },
 ]
 
 const rules = [
@@ -24,8 +24,8 @@ const rules = [
     body: 'Use all 800 base minutes in a single weekend course launch, or spread them across 12 months. Your credits stay ready in your wallet.',
   },
   {
-    title: 'Zero storage or streaming rent',
-    body: 'We push your finished HLS directly to your own Cloudflare R2 ($0 egress) or AWS S3 and delete everything from our servers immediately.',
+    title: 'Transcoding only — your own storage',
+    body: 'We push your finished HLS directly to your own Cloudflare R2 (zero egress; storage and Class A/B ops billed by Cloudflare) or AWS S3 and delete everything from our servers immediately.',
   },
   {
     title: 'Only pay for successful delivery',
@@ -74,13 +74,13 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
 
       <main className="landing-main">
         <section className="landing-hero hero-animate">
-          <span className="landing-pill"><span className="tiny-dot" /> TRANSPARENT CREDIT PRICING</span>
+          <span className="landing-pill"><span className="tiny-dot" /> FREE BETA · TRANSPARENT CREDIT PRICING</span>
           <h1>
-            One $10 pack.<br />
-            <span>Pay only for what you process.</span>
+            Pay-as-you-go credits.<br />
+            <span>Free beta open now.</span>
           </h1>
           <p className="landing-sub">
-            No monthly hosting rent, no surprise bandwidth bills. Buy 8,000 credits once (valid 12 months) and spend them only on the processing modules you toggle on.
+            Start with a 1-minute free test + 50 bonus credits while payment verification completes. Prepaid credit packs (valid 12 months, no monthly auto-charge) open soon.
           </p>
         </section>
 
@@ -144,7 +144,7 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
               <li><Check size={14} /> <span>Zero retention — 0 KB kept on our servers</span></li>
             </ul>
             <button type="button" className="pack-button" onClick={() => setPaymentNoticeOpen(true)}>
-              Get {packCredits.toLocaleString()} Credits (${packDollars}) <ArrowRight size={16} />
+              Top-ups Opening Soon (${packDollars}) <ArrowRight size={16} />
             </button>
           </article>
         </section>

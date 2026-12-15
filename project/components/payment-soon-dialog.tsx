@@ -1,9 +1,16 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 
 export function PaymentSoonDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [mounted, setMounted] = useState(false)
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
+
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -13,9 +20,9 @@ export function PaymentSoonDialog({ open, onClose }: { open: boolean; onClose: (
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [open, onClose])
 
-  if (!open) return null
+  if (!open || !mounted) return null
 
-  return (
+  return createPortal(
     <div className="advisory-backdrop" onClick={onClose}>
       <section
         className="advisory-modal panel"
@@ -30,12 +37,13 @@ export function PaymentSoonDialog({ open, onClose }: { open: boolean; onClose: (
             <X size={18} />
           </button>
         </div>
-        <h3 id="payment-soon-title">Payments will be available soon</h3>
-        <p>We’re working on it. Secure credit top-ups will be available here soon.</p>
+        <h3 id="payment-soon-title">Top-ups opening soon</h3>
+        <p>Payment verification is in progress (3–4 business days). Try the free 1-minute test and 50 bonus beta credits in the meantime.</p>
         <div className="advisory-actions">
           <button type="button" className="hero-primary" onClick={onClose}>Got it</button>
         </div>
       </section>
-    </div>
+    </div>,
+    document.body
   )
 }

@@ -5,13 +5,14 @@ import { useState } from 'react'
 import { ArrowRight, Menu, X } from 'lucide-react'
 import { BrandIcon } from '@/components/brand-icon'
 import { AppUser } from '@/components/app-topbar'
+import { ThemeToggle } from '@/components/theme-toggle'
 
 export function PublicNav({
   user = null,
   active,
 }: {
   user?: AppUser | null
-  active?: 'pricing' | 'setup' | 'terms'
+  active?: 'pricing' | 'setup' | 'terms' | 'player'
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [imgError, setImgError] = useState(false)
@@ -29,10 +30,12 @@ export function PublicNav({
           <Link href="/#compare">Why Voneer</Link>
           <Link href="/#how-it-works">How it works</Link>
           <Link href="/pricing" className={active === 'pricing' ? 'nav-active' : ''}>Pricing</Link>
+          <Link href="/player" className={active === 'player' ? 'nav-active' : ''}>HLS Player</Link>
           <Link href="/setup" className={active === 'setup' ? 'nav-active' : ''}>Setup Guide</Link>
         </nav>
 
         <div className="landing-nav-actions">
+          <ThemeToggle />
           {user ? (
             <Link href="/profile" className="avatar-pill public-avatar" title="Your profile" aria-label="Profile">
               <span className="avatar-ring">
@@ -75,6 +78,7 @@ export function PublicNav({
           <Link href="/#compare" onClick={() => setMenuOpen(false)} className="mobile-drawer-link">Why Voneer</Link>
           <Link href="/#how-it-works" onClick={() => setMenuOpen(false)} className="mobile-drawer-link">How it works</Link>
           <Link href="/pricing" onClick={() => setMenuOpen(false)} className="mobile-drawer-link">Pricing</Link>
+          <Link href="/player" onClick={() => setMenuOpen(false)} className="mobile-drawer-link">HLS Player</Link>
           <Link href="/setup" onClick={() => setMenuOpen(false)} className="mobile-drawer-link">Setup Guide</Link>
           <Link href="/dashboard" onClick={() => setMenuOpen(false)} className="mobile-drawer-link">Open Workbench</Link>
         </nav>

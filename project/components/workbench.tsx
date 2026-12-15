@@ -23,6 +23,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { AppTopbar, AppUser } from '@/components/app-topbar'
+import { InlineHlsPlayer } from '@/components/inline-hls-player'
 import { API_BASE, getVoneerAccessToken, voneerAuthHeaders } from '@/lib/voneer-api'
 
 type Destination = 'r2' | 's3' | 'zip'
@@ -127,6 +128,17 @@ export function Workbench({ user }: { user: AppUser }) {
       setAccountError(null)
       const termsStored = typeof window !== 'undefined' && window.localStorage.getItem('voneer_terms_accepted') === 'true'
       if (termsStored) setTermsAccepted(true)
+
+      if (typeof window !== 'undefined') {
+        const q = new URLSearchParams(window.location.search)
+        if (q.has('abr')) setAbr(q.get('abr') === '1')
+        if (q.has('audio')) setMultiAudio(q.get('audio') === '1')
+        if (q.has('encrypt')) setEncrypt(q.get('encrypt') === '1')
+        const destParam = q.get('dest')
+        if (destParam === 'r2' || destParam === 's3' || destParam === 'zip') {
+          setDest(destParam)
+        }
+      }
 
       const key = await getVoneerAccessToken()
       if (key) {
@@ -384,6 +396,9 @@ export function Workbench({ user }: { user: AppUser }) {
                 <span className="zero-kb font-mono">{liveOutputBytes ? `${(liveOutputBytes / 1024 / 1024).toFixed(1)} MB out · 0 KB kept` : progress < 100 ? '...' : '0 KB'}</span>
               </div>
             </div>
+            {jobState === 'completed' && liveOutputUrl && destination !== 'zip' && (
+              <InlineHlsPlayer streamUrl={liveOutputUrl} />
+            )}
           </>
         )}
       </section>

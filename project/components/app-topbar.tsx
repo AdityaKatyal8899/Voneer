@@ -6,6 +6,7 @@ import { Menu, Plus, X } from 'lucide-react'
 import { BrandIcon } from '@/components/brand-icon'
 import { getCreditRingColor } from '@/lib/voneer-api'
 import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
+import { ThemeToggle } from '@/components/theme-toggle'
 
 export type AppUser = {
   id?: string
@@ -73,6 +74,8 @@ export function AppTopbar({
         <button type="button" className="topup" aria-label="Top up credits" onClick={() => setPaymentNoticeOpen(true)}>
           <Plus size={15} /> <span>Top up</span>
         </button>
+
+        <ThemeToggle />
 
         <Link href="/profile" className="avatar-pill" title="View profile & receipts" aria-label="Profile">
           <span className="avatar-ring" style={{ borderColor: ringColor }}>

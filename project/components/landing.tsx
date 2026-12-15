@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { ArrowRight, AudioLines, Check, Cloud, LockKeyhole, Play, ShieldCheck, Sparkles, UploadCloud, X, Zap } from 'lucide-react'
 import { PublicNav } from '@/components/public-nav'
 import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
+import { PipelinePreview } from '@/components/pipeline-preview'
 import { AppUser } from '@/components/app-topbar'
 
 const steps = [
@@ -32,7 +33,7 @@ const capabilities = [
   { icon: Play, title: '720p HLS Base', rate: '10 cr/min', desc: 'Stream-ready H.264 HLS segments tuned for fast playback in any player.' },
   { icon: Zap, title: 'ABR Ladder', rate: '+8 cr/min', desc: 'Adaptive 720p / 480p / 360p variants so students on slow Wi-Fi never buffer.' },
   { icon: AudioLines, title: 'Multi-Audio', rate: '+2 cr/min', desc: 'Demuxed language track selection per extra embedded audio stream.' },
-  { icon: LockKeyhole, title: 'AES-128 + Sprites', rate: '+3 cr/min', desc: 'Native HLS segment encryption plus VTT hover-scrubbing thumbnails.' },
+  { icon: LockKeyhole, title: 'AES-128 + Sprites', rate: '+3 cr/min', desc: 'HLS segment encryption (not DRM) plus VTT hover-scrubbing thumbnails.' },
 ]
 
 const packs = [
@@ -59,46 +60,48 @@ export function Landing({ user = null }: { user?: AppUser | null }) {
 
       <main className="landing-main">
         <section className="landing-hero hero-animate">
-          <span className="landing-pill"><span className="tiny-dot" /> ZERO-RETENTION VIDEO PROCESSING</span>
+          <span className="landing-pill"><span className="tiny-dot" /> FREE BETA · ZERO-RETENTION TRANSCODING</span>
           <h1>
-            Stop paying monthly rent<br />
-            <span>for videos you already own.</span>
+            Video processing,<br />
+            <span>pushed straight to your bucket.</span>
           </h1>
           <p className="landing-sub">
-            Upload raw 1080p video, transcode it into encrypted 720p HLS, and push straight to your own Cloudflare R2 or S3 bucket. We delete everything the moment it lands.
+            For LMS developers and technical teams who manage their own Cloudflare R2 or S3 storage. Upload 1080p MP4/MOV, transcode to 720p HLS (+ ABR &amp; AES-128), and we wipe every file after delivery.
           </p>
           <div className="landing-ctas">
             <Link href="/dashboard" className="hero-primary">
-              Get 1-Min Free Test + 50 Credits <ArrowRight size={16} />
+              Start 1-Min Free Test + 50 Credits <ArrowRight size={16} />
             </Link>
-            <Link href="/pricing" className="hero-secondary">
-              View Pricing
+            <Link href="/player" className="hero-secondary">
+              Try Public HLS Player
             </Link>
           </div>
           <div className="landing-trust">
-            <span><Check size={14} /> 8,000 credits for $10</span>
-            <span><Check size={14} /> $0 egress on your R2</span>
-            <span><Check size={14} /> Zero subscriptions</span>
+            <span><Check size={14} /> Free 1-min test + 50 beta credits</span>
+            <span><Check size={14} /> $0 egress on Cloudflare R2</span>
+            <span><Check size={14} /> Zero retention</span>
           </div>
         </section>
 
+        <PipelinePreview />
+
         <section id="compare" className="compare-grid" aria-label="Cost comparison">
           <article className="compare-card compare-old panel">
-            <span className="compare-tag">TRADITIONAL VIDEO HOSTS</span>
-            <h3>Monthly Hosting Platforms</h3>
+            <span className="compare-tag">MANAGED VIDEO PLATFORMS</span>
+            <h3>All-in-One Hosting Bundles</h3>
             <ul>
-              <li><X size={15} /> <span>$75–$200/mo recurring hosting rent forever</span></li>
-              <li><X size={15} /> <span>Bandwidth &amp; view-minute markups as you grow</span></li>
-              <li><X size={15} /> <span>Your video library stays locked inside their CDN</span></li>
+              <li><X size={15} /> <span>Bundles storage, CDN, player UI, analytics &amp; support</span></li>
+              <li><X size={15} /> <span>Monthly fees + bandwidth or seat markups as you scale</span></li>
+              <li><X size={15} /> <span>Video library and playback stay on vendor infrastructure</span></li>
             </ul>
           </article>
           <article className="compare-card compare-new panel">
-            <span className="compare-tag compare-tag-accent">VONEER + YOUR R2 BUCKET</span>
-            <h3>Pay once. Own the stream.</h3>
+            <span className="compare-tag compare-tag-accent">VONEER + YOUR R2 / S3</span>
+            <h3>Transcoding only. Your bucket.</h3>
             <ul>
-              <li><Check size={15} /> <span>Pay-as-you-go credits, valid for 12 months</span></li>
-              <li><Check size={15} /> <span>$0/mo egress when pushed to your Cloudflare R2</span></li>
-              <li><Check size={15} /> <span>0 KB left on Voneer after delivery</span></li>
+              <li><Check size={15} /> <span>Pay-as-you-go processing credits (paid packs opening soon)</span></li>
+              <li><Check size={15} /> <span>$0 egress on R2 (storage &amp; Class A/B ops billed by Cloudflare)</span></li>
+              <li><Check size={15} /> <span>0 KB left on Voneer after delivery to your bucket</span></li>
             </ul>
           </article>
         </section>
@@ -194,7 +197,7 @@ export function Landing({ user = null }: { user?: AppUser | null }) {
                   <span className="font-mono">{packCredits.toLocaleString()} credits · 12 mos</span>
                 </div>
                 <button type="button" className="pack-button" onClick={() => setPaymentNoticeOpen(true)}>
-                  Choose ${packDollars} Pack <ArrowRight size={16} />
+                  Top-ups Opening Soon (${packDollars}) <ArrowRight size={16} />
                 </button>
               </article>
             ))}
