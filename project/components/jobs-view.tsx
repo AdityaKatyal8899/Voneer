@@ -128,6 +128,7 @@ export function JobsView({ user }: { user: AppUser }) {
                 <thead>
                   <tr>
                     <th>Video</th>
+                    <th>Date</th>
                     <th>Status</th>
                     <th>Destination</th>
                     <th>Credits</th>
@@ -140,6 +141,10 @@ export function JobsView({ user }: { user: AppUser }) {
                       <td>
                         <strong>{j.input_filename}</strong>
                         <div className="font-mono job-sub">{j.id} · {Math.round(j.duration_sec)}s</div>
+                      </td>
+                      <td>
+                        <span>{new Date(j.created_at * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                        <div className="font-mono job-sub">{new Date(j.created_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
                       </td>
                       <td>
                         <span className={`status-pill ${j.status === 'failed' ? 'status-pill-err' : ''}`}>

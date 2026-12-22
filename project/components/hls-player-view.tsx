@@ -6,7 +6,9 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, AudioLines, Check, Cloud, LockKeyhole, Play, ShieldCheck, Sparkles, UploadCloud, Zap } from 'lucide-react'
 import { AppTopbar, AppUser } from '@/components/app-topbar'
 import { PublicNav } from '@/components/public-nav'
-import { API_BASE, getCreditRingColor, getVoneerAccessToken, voneerAuthHeaders } from '@/lib/voneer-api'
+import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
+import { UploadQueuedDialog } from '@/components/upload-queued-dialog'
+import { API_BASE, getCreditRingColor, getVoneerAccessToken, uploadFormWithProgress, voneerAuthHeaders } from '@/lib/voneer-api'
 
 type LevelOption = { index: number; label: string }
 type AudioOption = { index: number; label: string }
@@ -30,6 +32,9 @@ export function HlsPlayerView({
   const [fileDurationMin, setFileDurationMin] = useState<number | null>(null)
   const [jobBusy, setJobBusy] = useState(false)
   const [jobNotice, setJobNotice] = useState<string | null>(null)
+  const [queuedNoticeOpen, setQueuedNoticeOpen] = useState(false)
+  const [queuedJobId, setQueuedJobId] = useState<string | null>(null)
+  const [topUpOpen, setTopUpOpen] = useState(false)
   const [cfgAbr, setCfgAbr] = useState(true)
   const [cfgAudio, setCfgAudio] = useState(false)
   const [cfgEncrypt, setCfgEncrypt] = useState(true)
@@ -170,15 +175,16 @@ export function HlsPlayerView({
       if (cfgDest !== 'zip' && matchingDest) {
         form.append('destination_id', matchingDest.id)
       }
-      const res = await fetch(`${API_BASE}/api/jobs`, {
-        method: 'POST',
-        headers: voneerAuthHeaders(apiKey),
-        body: form,
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.detail || 'Upload failed')
+      const data = await uploadFormWithProgress<{ job_id: string }>(
+        `${API_BASE}/api/jobs`,
+        apiKey,
+        form,
+        (pct) => setJobNotice(`Uploading video (${pct}%)...`)
+      )
 
       const jobId = data.job_id as string
+      setQueuedJobId(jobId)
+      setQueuedNoticeOpen(true)
       setJobNotice('Queued for worker (0%)...')
 
       pollRef.current = setInterval(async () => {
@@ -246,6 +252,9 @@ export function HlsPlayerView({
                 ? 0
                 : Math.max(20, Math.round(fileDurationMin * cfgRate))
               : null
+          const insufficientCredits = Boolean(
+            estCredits !== null && credits !== null && !useFreeTest && estCredits > credits
+          )
           const durationLabel =
             fileDurationMin !== null
               ? `${Math.floor(fileDurationMin)}:${String(Math.round((fileDurationMin % 1) * 60) % 60).padStart(2, '0')}`
@@ -560,11 +569,19 @@ export function HlsPlayerView({
                         <span>Use 1-min free test (0 cr)</span>
                       </label>
                     )}
+                    {insufficientCredits && (
+                      <div className="insufficient-banner" role="alert">
+                        <span>Low credits (need {estCredits?.toLocaleString()} cr).</span>
+                        <button type="button" className="text-link" onClick={() => setTopUpOpen(true)}>
+                          Top up &rarr;
+                        </button>
+                      </div>
+                    )}
                     <div className="player-transcode-actions player-transcode-actions-col">
                       <button
                         type="button"
                         className="hero-primary"
-                        disabled={!selectedFile || !apiKey || jobBusy || (cfgDest !== 'zip' && !matchingDest)}
+                        disabled={!selectedFile || !apiKey || jobBusy || insufficientCredits || (cfgDest !== 'zip' && !matchingDest)}
                         onClick={handleQuickTranscode}
                       >
                         <UploadCloud size={15} /> {jobBusy ? 'Processing...' : 'Transcode & Play'} <ArrowRight size={14} />
@@ -608,6 +625,17 @@ export function HlsPlayerView({
         })()}
       </main>
 
+      <UploadQueuedDialog
+        open={queuedNoticeOpen}
+        jobId={queuedJobId}
+        filename={selectedFile?.name}
+        onClose={() => setQueuedNoticeOpen(false)}
+      />
+      <PaymentSoonDialog
+        open={topUpOpen}
+        onClose={() => setTopUpOpen(false)}
+        onSuccess={(newBalance) => setCredits(newBalance)}
+      />
       <footer>
         <div className="footer-inner">
           <Link href="/" className="footer-brand">VONEER<span>.</span></Link>

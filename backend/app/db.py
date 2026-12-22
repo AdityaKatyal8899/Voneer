@@ -32,6 +32,16 @@ def init_db():
     db.jobs.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
     db.jobs.create_index([("status", ASCENDING), ("created_at", ASCENDING)])
     db.transactions.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
+    db.transactions.create_index(
+        [("paypal_order_id", ASCENDING)],
+        unique=True,
+        partialFilterExpression={"paypal_order_id": {"$type": "string"}},
+    )
+    db.transactions.create_index(
+        [("cashfree_order_id", ASCENDING)],
+        unique=True,
+        partialFilterExpression={"cashfree_order_id": {"$type": "string"}},
+    )
     db.feedback.create_index([("created_at", DESCENDING)])
 
 
@@ -88,6 +98,12 @@ def get_user_by_api_key(raw_key: str) -> Optional[Dict[str, Any]]:
     return db.users.find_one({"api_key_hash": hash_api_key(raw_key.strip())}, {"_id": 0})
 
 
+def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
+    if not user_id:
+        return None
+    return get_mongo_db().users.find_one({"id": user_id}, {"_id": 0})
+
+
 def list_destinations(user_id: str) -> List[Dict[str, Any]]:
     db = get_mongo_db()
     return list(
@@ -117,6 +133,92 @@ def list_transactions(user_id: str) -> List[Dict[str, Any]]:
     return list(
         get_mongo_db().transactions.find({"user_id": user_id}, {"_id": 0}).sort("created_at", DESCENDING)
     )
+
+
+def fulfill_paypal_order(
+    user_id: str,
+    order_id: str,
+    amount_usd: float,
+    credits_added: int,
+    description: str,
+) -> Dict[str, Any]:
+    db = get_mongo_db()
+    now = time.time()
+    try:
+        db.transactions.insert_one(
+            {
+                "id": f"txn_{secrets.token_hex(6)}",
+                "user_id": user_id,
+                "paypal_order_id": order_id,
+                "description": description,
+                "amount_usd": float(amount_usd),
+                "credits_added": int(credits_added),
+                "status": "completed",
+                "created_at": now,
+            }
+        )
+    except DuplicateKeyError:
+        existing = db.users.find_one({"id": user_id}, {"_id": 0, "credits": 1})
+        return {
+            "already_credited": True,
+            "credits": (existing or {}).get("credits", 0),
+            "credits_added": 0,
+        }
+
+    updated = db.users.find_one_and_update(
+        {"id": user_id},
+        {"$inc": {"credits": int(credits_added)}},
+        projection={"_id": 0, "credits": 1},
+        return_document=ReturnDocument.AFTER,
+    )
+    return {
+        "already_credited": False,
+        "credits": (updated or {}).get("credits", 0),
+        "credits_added": int(credits_added),
+    }
+
+
+def fulfill_cashfree_order(
+    user_id: str,
+    order_id: str,
+    amount_usd: float,
+    credits_added: int,
+    description: str,
+) -> Dict[str, Any]:
+    db = get_mongo_db()
+    now = time.time()
+    try:
+        db.transactions.insert_one(
+            {
+                "id": f"txn_{secrets.token_hex(6)}",
+                "user_id": user_id,
+                "cashfree_order_id": order_id,
+                "description": description,
+                "amount_usd": float(amount_usd),
+                "credits_added": int(credits_added),
+                "status": "completed",
+                "created_at": now,
+            }
+        )
+    except DuplicateKeyError:
+        existing = db.users.find_one({"id": user_id}, {"_id": 0, "credits": 1})
+        return {
+            "already_credited": True,
+            "credits": (existing or {}).get("credits", 0),
+            "credits_added": 0,
+        }
+
+    updated = db.users.find_one_and_update(
+        {"id": user_id},
+        {"$inc": {"credits": int(credits_added)}},
+        projection={"_id": 0, "credits": 1},
+        return_document=ReturnDocument.AFTER,
+    )
+    return {
+        "already_credited": False,
+        "credits": (updated or {}).get("credits", 0),
+        "credits_added": int(credits_added),
+    }
 
 
 def hold_credits_and_insert_job(user_id: str, credits_needed: int, job_doc: Dict[str, Any]) -> bool:

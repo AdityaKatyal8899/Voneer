@@ -24,7 +24,9 @@ import {
 } from 'lucide-react'
 import { AppTopbar, AppUser } from '@/components/app-topbar'
 import { InlineHlsPlayer } from '@/components/inline-hls-player'
-import { API_BASE, getVoneerAccessToken, voneerAuthHeaders } from '@/lib/voneer-api'
+import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
+import { UploadQueuedDialog } from '@/components/upload-queued-dialog'
+import { API_BASE, getVoneerAccessToken, uploadFormWithProgress, voneerAuthHeaders } from '@/lib/voneer-api'
 
 type Destination = 'r2' | 's3' | 'zip'
 
@@ -65,8 +67,6 @@ export function Workbench({ user }: { user: AppUser }) {
   const [pendingFile, setPendingFile] = useState<File | null>(null)
   const [file, setFile] = useState<{ name: string; size: string; duration: number } | null>(null)
   const [prefix, setPrefix] = useState('Temporary download (24 hours)')
-  const [url, setUrl] = useState('')
-  const [showUrl, setShowUrl] = useState(false)
   const [copied, setCopied] = useState(false)
 
   // Live backend state
@@ -86,7 +86,10 @@ export function Workbench({ user }: { user: AppUser }) {
   const [liveOutputUrl, setLiveOutputUrl] = useState<string | null>(null)
   const [liveOutputBytes, setLiveOutputBytes] = useState<number | null>(null)
   const [jobError, setJobError] = useState<string | null>(null)
+  const [uploadPct, setUploadPct] = useState(0)
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const [queuedNoticeOpen, setQueuedNoticeOpen] = useState(false)
+  const [topUpOpen, setTopUpOpen] = useState(false)
 
   const inputRef = useRef<HTMLInputElement>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -177,7 +180,8 @@ export function Workbench({ user }: { user: AppUser }) {
     setJobError(null)
     setLiveOutputUrl(null)
     setLiveOutputBytes(null)
-    setProgress(5)
+    setUploadPct(0)
+    setProgress(2)
     document.getElementById('output')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 
     try {
@@ -191,17 +195,20 @@ export function Workbench({ user }: { user: AppUser }) {
       }
       form.append('use_free_test', String(useFreeTest))
 
-      const res = await fetch(`${API_BASE}/api/jobs`, {
-        method: 'POST',
-        headers: voneerAuthHeaders(apiKey),
-        body: form,
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.detail || 'Job submission failed')
+      const data = await uploadFormWithProgress<{ job_id: string }>(
+        `${API_BASE}/api/jobs`,
+        apiKey,
+        form,
+        (pct) => {
+          setUploadPct(pct)
+          setProgress(Math.max(2, Math.round(pct * 0.1)))
+        }
+      )
 
       setActiveJobId(data.job_id)
       setJobState('queued')
       setProgress(10)
+      setQueuedNoticeOpen(true)
 
       pollRef.current = setInterval(async () => {
         try {
@@ -282,6 +289,7 @@ export function Workbench({ user }: { user: AppUser }) {
   }
 
   const isLiveMode = Boolean(rawFile && apiKey)
+  const insufficientCredits = Boolean(file && liveCredits !== null && !useFreeTest && credits > liveCredits)
   const destText = destination === 'zip' ? 'ready as 24h ZIP' : destination === 's3' ? 'pushed to S3' : 'pushed to R2'
   const modeSummary = `${abr ? 'ABR (720p/480p/360p)' : '720p HLS'}${encrypt ? ' • AES-128' : ''}`
   const durationLabel = file ? `${Math.floor(file.duration)}:${String(Math.round((file.duration % 1) * 60) % 60).padStart(2, '0')}` : '0:00'
@@ -294,8 +302,7 @@ export function Workbench({ user }: { user: AppUser }) {
 
       <section className="workbench panel" aria-label="Transcode workbench"><div className="work-column input-column"><div className="column-heading"><span className="step-number">01</span><div><h3>Input & destination</h3><p>First, tell us what goes where.</p></div></div>
         <div className="field-label"><span>YOUR VIDEO</span><span className="label-right">MP4 OR MOV · 720P MAX OUTPUT</span></div>
-        <div className="dropzone" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); chooseFile(e.dataTransfer.files[0]) }}><div className="upload-icon"><UploadCloud size={23} /></div><strong>Drop your video here</strong><p>or <button type="button" className="text-link" onClick={() => inputRef.current?.click()}>browse files</button> <span className="or">/</span> <button type="button" className="text-link" onClick={() => setShowUrl(!showUrl)}>paste a video URL</button></p><span className="drop-hint">MP4, MOV up to 1080p input</span><input ref={inputRef} type="file" accept="video/mp4,video/quicktime" className="sr-only" aria-label="Choose a video" onChange={e => chooseFile(e.target.files?.[0])} /></div>
-        {showUrl && <form className="url-form" onSubmit={e => { e.preventDefault(); if (url.trim()) { setRawFile(null); setFile({ name: url.split('/').pop() || 'Video URL', size: 'URL source', duration: 10 }); setShowUrl(false) } }}><label className="sr-only" htmlFor="video-url">Video URL</label><input id="video-url" type="url" placeholder="https://example.com/video.mp4" value={url} onChange={e => setUrl(e.target.value)} required /><button type="submit">Add URL</button></form>}
+        <div className="dropzone" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); chooseFile(e.dataTransfer.files[0]) }}><div className="upload-icon"><UploadCloud size={23} /></div><strong>Drop your video here</strong><p>or <button type="button" className="text-link" onClick={() => inputRef.current?.click()}>browse MP4 / MOV files</button></p><span className="drop-hint">MP4, MOV up to 1080p input</span><input ref={inputRef} type="file" accept="video/mp4,video/quicktime" className="sr-only" aria-label="Choose a video" onChange={e => chooseFile(e.target.files?.[0])} /></div>
         {file && (
           <>
             <div className="file-card"><div className="file-icon"><FileVideo size={18} /></div><div className="file-details"><strong>{file.name}</strong><span className="font-mono">{file.size} <i>•</i> {durationLabel}</span></div><span className="file-check"><Check size={15} /></span></div>
@@ -343,6 +350,16 @@ export function Workbench({ user }: { user: AppUser }) {
           </label>
         )}
         <div className="estimate"><div><span className="estimate-label">YOUR ESTIMATE <CircleHelp size={13} /></span><div className="estimate-cost font-mono">{!file ? '—' : useFreeTest ? '0 credits (FREE TEST)' : `${credits} credits`}</div><span className="estimate-note">{file ? <>For {durationLabel} of video <span>·</span> {creditsPerMin} cr/min</> : 'Select a video to calculate'}</span></div><div className="estimate-output"><span>EST. OUTPUT</span><strong className="font-mono">{file ? `~${size} MB` : '—'}</strong></div></div>
+        {insufficientCredits && (
+          <div className="insufficient-banner" role="alert">
+            <span>
+              Low credit balance (need <strong>{credits.toLocaleString()} cr</strong>, you have <strong>{liveCredits?.toLocaleString()} cr</strong>).
+            </span>
+            <button type="button" className="text-link" onClick={() => setTopUpOpen(true)}>
+              Top up credits &rarr;
+            </button>
+          </div>
+        )}
         <label className="terms-gate">
           <input
             type="checkbox"
@@ -355,7 +372,7 @@ export function Workbench({ user }: { user: AppUser }) {
           />
           <span>I accept the <Link href="/terms" className="text-link">Terms &amp; Conditions</Link> (zero-retention &amp; 720p rules).</span>
         </label>
-        <button type="button" className="process-button" disabled={!termsAccepted || !rawFile || !apiKey || jobState === 'submitting' || jobState === 'queued' || jobState === 'processing'} onClick={submitJob}>{jobState === 'submitting' ? 'UPLOADING...' : `PROCESS & PUSH TO ${destination === 'zip' ? 'ZIP' : 'BUCKET'}`} <ArrowRight size={18} /></button><p className="process-note"><ShieldCheck size={14} /> {isLiveMode ? 'Ready — uploads to FastAPI & processes via worker.' : 'Connect FastAPI above and select a local MP4/MOV file.'}</p>
+        <button type="button" className="process-button" disabled={!termsAccepted || !rawFile || !apiKey || insufficientCredits || jobState === 'submitting' || jobState === 'queued' || jobState === 'processing'} onClick={submitJob}>{jobState === 'submitting' ? `UPLOADING (${uploadPct}%)...` : `PROCESS & PUSH TO ${destination === 'zip' ? 'ZIP' : 'BUCKET'}`} <ArrowRight size={18} /></button><p className="process-note"><ShieldCheck size={14} /> {isLiveMode ? 'Ready — uploads to FastAPI & processes via worker.' : 'Connect FastAPI above and select a local MP4/MOV file.'}</p>
       </div></section>
       <div className="section-heading output-heading" id="output"><div><span className="section-index">02 / THE HANDOFF</span><h2>Delivered, then deleted<span className="accent-text">.</span></h2><p>A little proof that your files are right where they belong.</p></div><span className="sample-label">{jobState === 'idle' ? 'WAITING FOR JOB' : jobState.toUpperCase()} <Sparkles size={14} /></span></div>
       <section className="output-card panel" aria-label="Job output">
@@ -370,7 +387,7 @@ export function Workbench({ user }: { user: AppUser }) {
         ) : (
           <>
             <div className="output-top"><div className="output-file"><div className="output-icon"><FileVideo size={20} /></div><div><strong>{file?.name || 'Video'}</strong><p>{jobState === 'failed' ? 'Failed' : progress < 100 ? 'Processing' : 'Completed'} <span>•</span> {durationLabel} duration <span>•</span> {modeSummary}</p></div></div><div className="complete-badge"><Check size={14} /> {jobState.toUpperCase()}</div></div>
-            <div className="progress-label"><span>{jobError ? jobError : progress < 100 ? 'TRANSCODING & PUSHING...' : 'PROCESSING COMPLETE'}</span><strong className="font-mono">{progress}%</strong></div>
+            <div className="progress-label"><span>{jobError ? jobError : jobState === 'submitting' ? `UPLOADING VIDEO (${uploadPct}%)...` : progress < 100 ? 'TRANSCODING & PUSHING...' : 'PROCESSING COMPLETE'}</span><strong className="font-mono">{jobState === 'submitting' ? `${uploadPct}%` : `${progress}%`}</strong></div>
             <div className="progress-track"><div style={{ width: `${progress}%`, transition: 'width 0.25s ease' }} /></div>
             <div className="output-bottom">
               <div className="output-url">
@@ -440,6 +457,17 @@ export function Workbench({ user }: { user: AppUser }) {
         </div>
       </div>
     )}
+    <UploadQueuedDialog
+      open={queuedNoticeOpen}
+      jobId={activeJobId}
+      filename={file?.name}
+      onClose={() => setQueuedNoticeOpen(false)}
+    />
+    <PaymentSoonDialog
+      open={topUpOpen}
+      onClose={() => setTopUpOpen(false)}
+      onSuccess={(newBalance) => setLiveCredits(newBalance)}
+    />
     <footer><div className="footer-inner"><Link href="/" className="footer-brand">VONEER<span>.</span></Link><span>Good video. No strings attached.</span><span className="footer-right"><ShieldCheck size={14} /> Built for zero retention</span></div></footer>
   </div>
 }

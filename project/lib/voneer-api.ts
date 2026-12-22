@@ -26,3 +26,37 @@ export function voneerAuthHeaders(token: string, headers: HeadersInit = {}): Hea
   result.set('Authorization', `Bearer ${token}`)
   return result
 }
+
+export function uploadFormWithProgress<T = Record<string, unknown>>(
+  url: string,
+  token: string,
+  form: FormData,
+  onProgress: (pct: number) => void
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url)
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)))
+      }
+    }
+    xhr.onload = () => {
+      let data: Record<string, unknown> = {}
+      try {
+        data = JSON.parse(xhr.responseText || '{}')
+      } catch {
+        // Ignore non-JSON body
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(100)
+        resolve(data as T)
+      } else {
+        reject(new Error(typeof data.detail === 'string' ? data.detail : `Upload failed (HTTP ${xhr.status})`))
+      }
+    }
+    xhr.onerror = () => reject(new Error('Network error while uploading video.'))
+    xhr.send(form)
+  })
+}

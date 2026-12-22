@@ -17,6 +17,9 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.config import (
+    CASHFREE_MODE,
+    PAYPAL_CLIENT_ID,
+    PAYPAL_MODE,
     VONEER_AUTH_SECRET,
     VONEER_CORS_ORIGINS,
     VONEER_FREE_TEST_MAX_UPLOAD_MB,
@@ -32,6 +35,8 @@ from app.db import (
     complete_job_and_settle,
     get_or_link_oauth_user,
     delete_destination_doc,
+    fulfill_cashfree_order,
+    fulfill_paypal_order,
     get_destination,
     get_job_doc,
     get_user_by_api_key,
@@ -44,6 +49,19 @@ from app.db import (
     list_transactions,
     set_job_zip_path,
     update_job_progress,
+)
+from app.cashfree import (
+    create_cashfree_order,
+    is_cashfree_configured,
+    verify_cashfree_order,
+    verify_cashfree_webhook,
+)
+from app.paypal import (
+    capture_paypal_order,
+    compute_pack_credits,
+    create_paypal_order,
+    is_paypal_configured,
+    verify_paypal_webhook,
 )
 from app.worker.transcoder import probe_media
 
@@ -271,12 +289,154 @@ def list_jobs(user=Depends(require_user)) -> Dict[str, Any]:
     return {"jobs": jobs}
 
 
+class PayPalCreateOrderRequest(BaseModel):
+    pack_dollars: int = Field(..., ge=10, le=100)
+
+
+class PayPalCaptureOrderRequest(BaseModel):
+    order_id: str = Field(..., min_length=4)
+
+
+@app.get("/api/payments/paypal/config")
+def paypal_config() -> Dict[str, Any]:
+    return {
+        "enabled": is_paypal_configured(),
+        "client_id": PAYPAL_CLIENT_ID if is_paypal_configured() else "",
+        "mode": PAYPAL_MODE,
+    }
+
+
+@app.post("/api/payments/paypal/create-order")
+def paypal_create_order(req: PayPalCreateOrderRequest, user=Depends(require_user)) -> Dict[str, Any]:
+    check_rate_limit("paypal_create", user["id"], limit=5)
+    if not is_paypal_configured():
+        raise HTTPException(status_code=503, detail="PayPal checkout is not configured yet.")
+    try:
+        return create_paypal_order(req.pack_dollars, user["id"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"PayPal order creation failed: {exc}")
+
+
+@app.post("/api/payments/paypal/capture-order")
+def paypal_capture_order(req: PayPalCaptureOrderRequest, user=Depends(require_user)) -> Dict[str, Any]:
+    check_rate_limit("paypal_capture", user["id"], limit=5)
+    if not is_paypal_configured():
+        raise HTTPException(status_code=503, detail="PayPal checkout is not configured yet.")
+    try:
+        captured = capture_paypal_order(req.order_id.strip())
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"PayPal capture failed: {exc}")
+
+    if captured["user_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="PayPal order does not belong to this account.")
+
+    result = fulfill_paypal_order(
+        user_id=user["id"],
+        order_id=captured["order_id"],
+        amount_usd=captured["amount_usd"],
+        credits_added=captured["credits"],
+        description=f"PayPal Pack (${captured['amount_usd']} · {captured['credits']:,} cr)",
+    )
+    return {"ok": True, "order_id": captured["order_id"], **result}
+
+
+@app.post("/api/webhooks/paypal")
+async def paypal_webhook(request: Request) -> Dict[str, Any]:
+    body = await request.json()
+    if not verify_paypal_webhook(request.headers, body):
+        raise HTTPException(status_code=401, detail="Invalid PayPal webhook signature.")
+
+    if body.get("event_type") == "PAYMENT.CAPTURE.COMPLETED":
+        resource = body.get("resource") or {}
+        custom_id = resource.get("custom_id") or ""
+        order_id = ((resource.get("supplementary_data") or {}).get("related_ids") or {}).get("order_id") or resource.get("id")
+        if ":" in custom_id and order_id:
+            owner_id, raw_dollars = custom_id.split(":", 1)
+            pack_dollars = int(raw_dollars)
+            credits = compute_pack_credits(pack_dollars)
+            fulfill_paypal_order(
+                user_id=owner_id,
+                order_id=order_id,
+                amount_usd=pack_dollars,
+                credits_added=credits,
+                description=f"PayPal Pack (${pack_dollars} · {credits:,} cr)",
+            )
+    return {"ok": True}
+
+
+@app.get("/api/payments/cashfree/config")
+def cashfree_config() -> Dict[str, Any]:
+    return {
+        "enabled": is_cashfree_configured(),
+        "mode": "production" if CASHFREE_MODE in ("live", "production") else "sandbox",
+    }
+
+
+@app.post("/api/payments/cashfree/create-order")
+def cashfree_create_order(req: PayPalCreateOrderRequest, user=Depends(require_user)) -> Dict[str, Any]:
+    check_rate_limit("cashfree_create", user["id"], limit=5)
+    if not is_cashfree_configured():
+        raise HTTPException(status_code=503, detail="Cashfree checkout is not configured yet.")
+    try:
+        return create_cashfree_order(req.pack_dollars, user["id"], user["email"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Cashfree order creation failed: {exc}")
+
+
+@app.post("/api/payments/cashfree/verify-order")
+def cashfree_verify_order(req: PayPalCaptureOrderRequest, user=Depends(require_user)) -> Dict[str, Any]:
+    check_rate_limit("cashfree_verify", user["id"], limit=5)
+    if not is_cashfree_configured():
+        raise HTTPException(status_code=503, detail="Cashfree checkout is not configured yet.")
+    try:
+        verified = verify_cashfree_order(req.order_id.strip())
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Cashfree verification failed: {exc}")
+
+    if verified["user_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Cashfree order does not belong to this account.")
+
+    result = fulfill_cashfree_order(
+        user_id=user["id"],
+        order_id=verified["order_id"],
+        amount_usd=verified["amount_usd"],
+        credits_added=verified["credits"],
+        description=f"Cashfree UPI/INR Pack (Rs.{verified['amount_inr']} · {verified['credits']:,} cr)",
+    )
+    return {"ok": True, "order_id": verified["order_id"], **result}
+
+
+@app.post("/api/webhooks/cashfree")
+async def cashfree_webhook(request: Request) -> Dict[str, Any]:
+    raw_body = await request.body()
+    if not verify_cashfree_webhook(request.headers, raw_body):
+        raise HTTPException(status_code=401, detail="Invalid Cashfree webhook signature.")
+    body = json.loads(raw_body.decode("utf-8"))
+    if body.get("type") == "PAYMENT_SUCCESS_WEBHOOK":
+        order = (body.get("data") or {}).get("order") or {}
+        order_id = order.get("order_id")
+        if order_id:
+            verified = verify_cashfree_order(order_id)
+            fulfill_cashfree_order(
+                user_id=verified["user_id"],
+                order_id=verified["order_id"],
+                amount_usd=verified["amount_usd"],
+                credits_added=verified["credits"],
+                description=f"Cashfree UPI/INR Pack (Rs.{verified['amount_inr']} · {verified['credits']:,} cr)",
+            )
+    return {"ok": True}
+
+
 @app.post("/api/credits/topup")
 def topup_credits(user=Depends(require_user)) -> Dict[str, Any]:
     check_rate_limit("topup", user["id"], limit=2)
     raise HTTPException(
         status_code=503,
-        detail="Available soon to top-up. Try the free transcoding in the meantime.",
+        detail="Use /api/payments/paypal/create-order to top up credits.",
     )
 
 

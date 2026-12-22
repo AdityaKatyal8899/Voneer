@@ -224,6 +224,7 @@ button:not(:disabled):active,.hero-primary:active,.hero-secondary:active { trans
 .terms-gate { display:flex; align-items:flex-start; gap:8px; margin-top:12px; font-size:11px; color:var(--muted); cursor:pointer; }
 .terms-gate input { accent-color:var(--lime); margin-top:2px; }
 .footer-terms { color:var(--muted); text-decoration:underline; text-underline-offset:2px; }
+.footer-links { display:flex; flex-wrap:wrap; align-items:center; gap:14px; }
 .app-tabs { display:flex; align-items:center; gap:6px; margin-left:16px; }
 .app-tab { padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; color:var(--muted); border:1px solid transparent; }
 .app-tab:hover { color:var(--text); }
@@ -269,6 +270,49 @@ button:not(:disabled):active,.hero-primary:active,.hero-secondary:active { trans
 .feedback-row { display:grid; grid-template-columns:1fr 200px; gap:10px; }
 .feedback-form input,.feedback-form select,.feedback-form textarea { min-width:0; padding:11px 12px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--text); font-size:12px; outline:0; font-family:inherit; }
 .feedback-form input:focus,.feedback-form select:focus,.feedback-form textarea:focus { border-color:var(--lime); }
+select { color-scheme:inherit; cursor:pointer; }
+select option { background:var(--surface); color:var(--text); }
+select option:checked { background:var(--accent-soft); color:var(--lime); font-weight:600; }
+@supports (appearance: base-select) {
+  .feedback-form select,
+  .player-controls select,
+  .player-bucket-select { appearance:base-select; align-items:center; }
+  .feedback-form select::picker(select),
+  .player-controls select::picker(select),
+  .player-bucket-select::picker(select) {
+    appearance:base-select;
+    background:var(--surface);
+    color:var(--text);
+    border:1px solid var(--border);
+    border-radius:8px;
+    padding:4px;
+    margin-top:4px;
+    box-shadow:4px 4px 0 var(--border);
+  }
+  html[data-theme="dark"] .feedback-form select::picker(select),
+  html[data-theme="dark"] .player-controls select::picker(select),
+  html[data-theme="dark"] .player-bucket-select::picker(select) {
+    box-shadow:4px 4px 0 #000;
+  }
+  .feedback-form select option,
+  .player-controls select option,
+  .player-bucket-select option {
+    padding:8px 10px;
+    border-radius:5px;
+    font-size:12px;
+  }
+  .feedback-form select option:hover,
+  .player-controls select option:hover,
+  .player-bucket-select option:hover {
+    background:var(--elevated);
+  }
+  .feedback-form select option:checked,
+  .player-controls select option:checked,
+  .player-bucket-select option:checked {
+    background:var(--accent-soft);
+    color:var(--lime);
+  }
+}
 .feedback-form button { align-self:flex-start; }
 @media(max-width:720px) { .feedback-row { grid-template-columns:1fr; } }
 .player-card { padding:18px; display:flex; flex-direction:column; gap:11px; min-width:0; }
@@ -291,7 +335,25 @@ button:not(:disabled):active,.hero-primary:active,.hero-secondary:active { trans
 .advisory-actions { display:flex; justify-content:flex-end; gap:10px; }
 .payment-dialog-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .payment-dialog-close { display:grid; place-items:center; padding:5px; border:1px solid var(--border); border-radius:6px; color:var(--muted); background:var(--elevated); }
+.paypal-presets { margin-bottom:12px; }
+.paypal-summary { display:flex; align-items:center; justify-content:space-between; padding:10px 12px; border:1px solid var(--lime); border-radius:7px; background:var(--accent-soft); margin-bottom:14px; font-size:13px; }
+.paypal-summary strong { color:var(--lime); }
+.paypal-summary-right { display:flex; flex-direction:column; align-items:flex-end; gap:2px; }
+.paypal-summary-right small { font-size:10px; color:var(--muted); }
+.pack-badges { display:flex; align-items:center; gap:6px; height:max-content; }
+.currency-switch { padding:4px 7px; border:1px solid var(--border); border-radius:4px; background:var(--elevated); color:var(--text); font-size:9px; font-weight:700; white-space:nowrap; }
+.currency-switch:hover { border-color:var(--lime); color:var(--lime); }
+.paypal-btn-slot { min-height:46px; margin-bottom:10px; }
+.paypal-status { margin:6px 0; font-size:11px; color:var(--lime); }
+.paypal-footnote { display:flex; align-items:center; gap:6px; margin:8px 0 0 !important; font-size:11px !important; }
+.paypal-footnote svg { color:var(--success); flex:none; }
+.gateway-tabs { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:12px; }
+.gateway-tab { padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--elevated); color:var(--muted); font-size:11px; font-weight:700; }
+.gateway-tab-active { border-color:var(--lime); background:var(--accent-soft); color:var(--lime); }
+.cashfree-pay-btn { width:100%; justify-content:center; margin-bottom:10px; }
 .account-load-error { margin:12px 0; padding:11px 13px; border:1px solid #8f4141; border-radius:6px; color:#ffd2d2; background:#3a2020; font-size:12px; line-height:1.5; }
+.insufficient-banner { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:10px; padding:10px 12px; border:1px solid #dc2626; border-radius:6px; background:rgba(220,38,38,.08); color:var(--text); font-size:11px; }
+.insufficient-banner .text-link { font-weight:700; white-space:nowrap; }
 @media(max-width:860px) {
   .profile-grid { grid-template-columns:1fr; }
   .ring-card { flex-direction:column; align-items:flex-start; }

@@ -25,6 +25,25 @@ VONEER_CORS_ORIGINS = [
     o.strip() for o in os.getenv("VONEER_CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()
 ]
 
+PAYPAL_MODE = os.getenv("PAYPAL_MODE", "sandbox").strip().lower()
+PAYPAL_CLIENT_ID = os.getenv("PAYPAL_CLIENT_ID", "").strip()
+PAYPAL_CLIENT_SECRET = os.getenv("PAYPAL_CLIENT_SECRET", "").strip()
+PAYPAL_WEBHOOK_ID = os.getenv("PAYPAL_WEBHOOK_ID", "").strip()
+PAYPAL_API_BASE = "https://api-m.paypal.com" if PAYPAL_MODE == "live" else "https://api-m.sandbox.paypal.com"
+
+CASHFREE_MODE = os.getenv("CASHFREE_MODE", "sandbox").strip().lower()
+CASHFREE_APP_ID = os.getenv("CASHFREE_APP_ID", "").strip()
+CASHFREE_SECRET_KEY = os.getenv("CASHFREE_SECRET_KEY", "").strip()
+CASHFREE_API_BASE = "https://api.cashfree.com/pg" if CASHFREE_MODE in ("live", "production") else "https://sandbox.cashfree.com/pg"
+
+VONEER_FRONTEND_URL = os.getenv("VONEER_FRONTEND_URL", "https://voneer.vercel.app").rstrip("/")
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = os.getenv("SMTP_USER", "").strip()
+SMTP_PASS = os.getenv("SMTP_PASS", "").strip()
+EMAIL_FROM = os.getenv("EMAIL_FROM", SMTP_USER or "VONEER <noreply@voneer.app>").strip()
+
 # In production, VONEER_CREDENTIALS_KEY must be set in env; dev fallback persists to .voneer_dev_key.
 _raw_key = os.getenv("VONEER_CREDENTIALS_KEY", "").strip()
 if _raw_key:

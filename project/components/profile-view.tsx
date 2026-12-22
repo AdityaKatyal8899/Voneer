@@ -33,6 +33,7 @@ export function ProfileView({
   const [imgError, setImgError] = useState(false)
   const [paymentNoticeOpen, setPaymentNoticeOpen] = useState(false)
   const [accountError, setAccountError] = useState<string | null>(null)
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null)
 
   useEffect(() => {
     const load = async () => {
@@ -43,6 +44,35 @@ export function ProfileView({
       if (!key) {
         setAccountError('Could not authenticate with VONEER. Refresh the page or sign in again; your data has not been deleted.')
         return
+      }
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search)
+        const cfOrderId = params.get('cf_order_id')
+        if (cfOrderId) {
+          try {
+            const headers = voneerAuthHeaders(key)
+            headers.set('Content-Type', 'application/json')
+            const vRes = await fetch(`${API_BASE}/api/payments/cashfree/verify-order`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ order_id: cfOrderId }),
+            })
+            if (vRes.ok) {
+              const vData = await vRes.json()
+              setPaymentNotice(
+                vData.already_credited
+                  ? 'Payment already verified and credited to your wallet.'
+                  : `Payment verified! +${Number(vData.credits_added || 0).toLocaleString()} credits added to your wallet.`
+              )
+            }
+          } catch {
+            // Webhook will handle fallback if redirect verification failed transiently
+          } finally {
+            params.delete('cf_order_id')
+            const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`
+            window.history.replaceState({}, '', cleanUrl)
+          }
+        }
       }
       try {
         const res = await fetch(`${API_BASE}/api/me`, { headers: voneerAuthHeaders(key) })
@@ -90,6 +120,7 @@ export function ProfileView({
         </div>
 
         {accountError && <p className="account-load-error" role="alert">{accountError}</p>}
+        {paymentNotice && <p className="early-success" role="status"><Check size={16} /> <span>{paymentNotice}</span></p>}
         <section className="profile-grid" aria-label="Account overview">
           <article className="profile-card panel">
             <div className="profile-identity">

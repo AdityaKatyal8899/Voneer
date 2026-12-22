@@ -6,6 +6,7 @@ import { ArrowRight, AudioLines, Check, HelpCircle, LockKeyhole, Play, ShieldChe
 import { PublicNav } from '@/components/public-nav'
 import { AppUser } from '@/components/app-topbar'
 import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
+import { formatPackPrice, useRegionCurrency } from '@/lib/region'
 
 const modules = [
   { id: 'base', icon: Play, title: '720p HLS Base', credits: 10, desc: 'Required base output. Clean H.264 HLS segments tuned for any player.', locked: true },
@@ -53,6 +54,7 @@ const faqs = [
 ]
 
 export function Pricing({ user = null }: { user?: AppUser | null }) {
+  const [currency, setCurrency] = useRegionCurrency()
   const [packDollars, setPackDollars] = useState(10)
   const [minutes, setMinutes] = useState(10)
   const [abr, setAbr] = useState(true)
@@ -109,11 +111,21 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
             <div className="pack-top">
               <div>
                 <h3>Foundation Pack</h3>
-                <p>Choose $10 to $100 · 720p max</p>
+                <p>Choose {formatPackPrice(10, currency)} to {formatPackPrice(100, currency)} · 720p max</p>
               </div>
-              <span className="best-value">FOUNDATION PHASE</span>
+              <div className="pack-badges">
+                <button
+                  type="button"
+                  className="currency-switch font-mono"
+                  onClick={() => setCurrency(currency === 'INR' ? 'USD' : 'INR')}
+                  title="Switch display currency"
+                >
+                  {currency === 'INR' ? '🇮🇳 INR' : '🌐 USD'}
+                </button>
+                <span className="best-value">FOUNDATION PHASE</span>
+              </div>
             </div>
-            <div className="pack-price font-mono">${packDollars}<span> / one-time</span></div>
+            <div className="pack-price font-mono">{formatPackPrice(packDollars, currency)}<span> / one-time</span></div>
             <div className="pack-picker">
               <div className="pack-presets" role="group" aria-label="Preset top-up amounts">
                 {[10, 25, 50, 100].map((amt) => (
@@ -123,7 +135,7 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
                     onClick={() => setPackDollars(amt)}
                     className={`pack-preset font-mono ${packDollars === amt ? 'pack-preset-active' : ''}`}
                   >
-                    ${amt}
+                    {formatPackPrice(amt, currency)}
                   </button>
                 ))}
               </div>
@@ -144,7 +156,7 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
               <li><Check size={14} /> <span>Zero retention — 0 KB kept on our servers</span></li>
             </ul>
             <button type="button" className="pack-button" onClick={() => setPaymentNoticeOpen(true)}>
-              Top-ups Opening Soon (${packDollars}) <ArrowRight size={16} />
+              Get {packCredits.toLocaleString()} Credits ({formatPackPrice(packDollars, currency)}) <ArrowRight size={16} />
             </button>
           </article>
         </section>
@@ -209,7 +221,7 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
                 <small className="font-mono">{creditsPerMin} cr/min · {minutes} min</small>
               </div>
               <div className="calc-stat calc-stat-accent">
-                <span>VIDEOS PER ${packDollars} PACK</span>
+                <span>VIDEOS PER {formatPackPrice(packDollars, currency)} PACK</span>
                 <strong className="font-mono">~{jobsPerPack} videos</strong>
                 <small>Out of {packCredits.toLocaleString()} credits</small>
               </div>
@@ -252,12 +264,16 @@ export function Pricing({ user = null }: { user?: AppUser | null }) {
       <footer>
         <div className="footer-inner">
           <Link href="/" className="footer-brand">VONEER<span>.</span></Link>
-          <span>Good video. No strings attached.</span>
+          <div className="footer-links">
+            <Link href="/contact" className="footer-terms">Contact Us</Link>
+            <Link href="/terms" className="footer-terms">Terms &amp; Conditions</Link>
+            <Link href="/refunds" className="footer-terms">Refunds &amp; Cancellations</Link>
+          </div>
           <span className="footer-right"><ShieldCheck size={14} /> Built for zero retention</span>
         </div>
       </footer>
     </div>
-    <PaymentSoonDialog open={paymentNoticeOpen} onClose={() => setPaymentNoticeOpen(false)} />
+    <PaymentSoonDialog open={paymentNoticeOpen} onClose={() => setPaymentNoticeOpen(false)} initialPackDollars={packDollars} />
     </>
   )
 }

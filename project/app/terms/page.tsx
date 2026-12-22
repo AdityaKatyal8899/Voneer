@@ -56,7 +56,11 @@ export default async function TermsPage() {
       <footer>
         <div className="footer-inner">
           <Link href="/" className="footer-brand">VONEER<span>.</span></Link>
-          <span>Good video. No strings attached.</span>
+          <div className="footer-links">
+            <Link href="/contact" className="footer-terms">Contact Us</Link>
+            <Link href="/terms" className="footer-terms">Terms &amp; Conditions</Link>
+            <Link href="/refunds" className="footer-terms">Refunds &amp; Cancellations</Link>
+          </div>
           <span className="footer-right"><ShieldCheck size={14} /> Built for zero retention</span>
         </div>
       </footer>
