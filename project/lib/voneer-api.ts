@@ -1,3 +1,5 @@
+import type { ErrorData } from 'hls.js'
+
 export const API_BASE = (process.env.NEXT_PUBLIC_VONEER_API_URL || 'https://voneer-api.duckdns.org').replace(/\/$/, '')
 
 export function getCreditRingColor(remaining: number, total: number): string {
@@ -59,4 +61,34 @@ export function uploadFormWithProgress<T = Record<string, unknown>>(
     xhr.onerror = () => reject(new Error('Network error while uploading video.'))
     xhr.send(form)
   })
+}
+
+export function formatHlsError(data: ErrorData): string {
+  const rawUrl = data.frag?.url || data.url || data.context?.url || data.decryptdata?.uri || ''
+  let fileLabel = ''
+  if (rawUrl) {
+    try {
+      const path = new URL(rawUrl).pathname
+      fileLabel = path.split('/').filter(Boolean).pop() || ''
+    } catch {
+      fileLabel = rawUrl.split('?')[0].split('/').filter(Boolean).pop() || ''
+    }
+  }
+
+  const sn = data.frag?.sn
+  const target =
+    typeof sn === 'number'
+      ? `Segment ${sn}${fileLabel ? ` (${fileLabel})` : ''}`
+      : sn === 'initSegment'
+        ? `Init segment${fileLabel ? ` (${fileLabel})` : ''}`
+        : fileLabel || 'Stream'
+
+  const code = data.response?.code
+  if (typeof code === 'number' && code >= 400) {
+    return `${target} returned HTTP ${code} (${data.details}). Check bucket policy & permissions.`
+  }
+  if (code === 0 && data.type === 'networkError') {
+    return `${target} blocked by CORS or network error (HTTP 0 · ${data.details}).`
+  }
+  return `${target} failed (${data.type}: ${data.details}). Check bucket CORS & public read policy.`
 }

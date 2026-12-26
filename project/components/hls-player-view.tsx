@@ -8,7 +8,7 @@ import { AppTopbar, AppUser } from '@/components/app-topbar'
 import { PublicNav } from '@/components/public-nav'
 import { PaymentSoonDialog } from '@/components/payment-soon-dialog'
 import { UploadQueuedDialog } from '@/components/upload-queued-dialog'
-import { API_BASE, getCreditRingColor, getVoneerAccessToken, uploadFormWithProgress, voneerAuthHeaders } from '@/lib/voneer-api'
+import { API_BASE, formatHlsError, getCreditRingColor, getVoneerAccessToken, uploadFormWithProgress, voneerAuthHeaders } from '@/lib/voneer-api'
 
 type LevelOption = { index: number; label: string }
 type AudioOption = { index: number; label: string }
@@ -132,7 +132,9 @@ export function HlsPlayerView({
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) {
           setIsError(true)
-          setStatus(`Playback error (${data.type}: ${data.details}). Check your bucket CORS & public read policy.`)
+          setStatus(formatHlsError(data))
+        } else if (data.type === 'networkError') {
+          setStatus(`Retrying: ${formatHlsError(data)}`)
         }
       })
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {

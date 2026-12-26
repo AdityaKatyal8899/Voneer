@@ -4,6 +4,7 @@ import Hls from 'hls.js'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { Play } from 'lucide-react'
+import { formatHlsError } from '@/lib/voneer-api'
 
 type LevelOption = { index: number; label: string }
 type AudioOption = { index: number; label: string }
@@ -62,7 +63,9 @@ export function InlineHlsPlayer({ streamUrl }: { streamUrl: string }) {
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) {
           setIsError(true)
-          setStatus(`Playback error (${data.type}: ${data.details}). Check bucket CORS & public read policy.`)
+          setStatus(formatHlsError(data))
+        } else if (data.type === 'networkError') {
+          setStatus(`Retrying: ${formatHlsError(data)}`)
         }
       })
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
